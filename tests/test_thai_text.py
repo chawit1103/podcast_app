@@ -170,3 +170,30 @@ def test_crfcut_splits_long_lines_at_sentence_ends():
     segs = split_script(line)
     assert len(segs) >= 2
     assert segs[0].text.endswith(("ญี่ปุ่น", "ไม่ตรงกัน", "ความสุขนัก"))
+
+
+def test_voice_tags_pick_a_voice_per_paragraph():
+    from thai_text import classify_tag
+    assert classify_tag("เสียง V05") == ("voice", "V05")
+    assert classify_tag("เสียง: Aroon2") == ("voice", "Aroon2")
+    assert classify_tag("เสียงหลัก") == ("voice", "")
+    assert classify_tag("เสียงเงียบ ลมหายใจ") == ("pause", 1.0)  # stage direction, not a voice or mood
+    assert classify_tag("เสียง เงียบ") == ("pause", 1.0)
+    assert classify_tag("เสียงแหบ") == ("mood", "เสียงแหบ")  # no space after เสียง: still a mood name
+    script = (
+        "[ลึกลับ] ผู้เล่าเปิดเรื่อง\n\n"
+        "ยายพูดว่า [เสียง V05][เศร้า] หลานเอ๊ย [ช้า] ยายเหนื่อยแล้ว [ปกติ] กลับบ้านเถอะ [เสียงหลัก] ผู้เล่าเล่าต่อ\n\n"
+        "[เสียง V10] ตาพูดบ้าง\n\n"
+        "ย่อหน้าใหม่"
+    )
+    got = [(s.text, s.voice, s.mood, s.speed) for s in split_script(script)]
+    assert got == [
+        ("ผู้เล่าเปิดเรื่อง", None, "ลึกลับ", 1.0),
+        ("ยายพูดว่า", None, None, 1.0),
+        ("หลานเอ๊ย", "V05", "เศร้า", 1.0),
+        ("ยายเหนื่อยแล้ว", "V05", "เศร้า", 0.88),
+        ("กลับบ้านเถอะ", "V05", None, 1.0),  # [ปกติ] resets mood and speed, not the voice
+        ("ผู้เล่าเล่าต่อ", None, None, 1.0),
+        ("ตาพูดบ้าง", "V10", None, 1.0),
+        ("ย่อหน้าใหม่", None, None, 1.0),  # a new paragraph goes back to the episode's voice
+    ]

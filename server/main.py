@@ -163,6 +163,47 @@ def _voice_or_none(voice_id: Optional[str]) -> Optional[dict]:
     return _read_json(VOICES_DIR / voice_id / "meta.json")
 
 
+_voice_index_cache: dict = {"at": 0.0, "index": None}
+
+
+def _invalidate_voice_index() -> None:
+    _voice_index_cache["index"] = None
+
+
+def _voice_index() -> Dict[str, dict]:
+    """Voices by name for [เสียง ...] tags: full name, and the first word
+    (e.g. "V05" for "V05 ยาย 53 (...)") when only one voice starts with it."""
+    now = time.time()
+    idx = _voice_index_cache["index"]
+    if idx is not None and now - _voice_index_cache["at"] < 2.0:
+        return idx
+    idx, first = {}, {}
+    for d in VOICES_DIR.iterdir() if VOICES_DIR.exists() else []:
+        meta = _read_json(d / "meta.json")
+        if not meta:
+            continue
+        name = (meta.get("name") or "").strip().casefold()
+        if name:
+            idx[name] = meta
+            first.setdefault(name.split()[0], []).append(meta)
+    for word, metas in first.items():
+        if len(metas) == 1:
+            idx.setdefault(word, metas[0])
+    _voice_index_cache.update(at=now, index=idx)
+    return idx
+
+
+def segment_voice(seg: dict, project_voice: Optional[dict]):
+    """-> (voice, warning). A [เสียง ...] tag picks a voice from the library."""
+    name = (seg.get("voice") or "").strip()
+    if not name:
+        return project_voice, None
+    v = _voice_index().get(name.casefold())
+    if v:
+        return v, None
+    return project_voice, f"ไม่พบเสียง “{name}” ในคลังเสียง จึงใช้เสียงหลักของตอนแทน"
+
+
 def resolve_prompt(voice: Optional[dict], seg: dict, settings: dict):
     """-> (prompt_path, mood_used, warning). Missing mood falls back to the main clip."""
     if not voice:
@@ -189,16 +230,18 @@ def render_key(seg: dict, p: dict, voice: Optional[dict] = None) -> str:
     s = p["settings"]
     if voice is None:
         voice = _voice_or_none(p.get("voice_id"))
+    voice, _ = segment_voice(seg, voice)
     prompt, mood, _ = resolve_prompt(voice, seg, s)
     stamp = prompt.stat().st_mtime if prompt and prompt.exists() else 0
-    raw = f'{seg["tts_text"]}|{p.get("voice_id")}|{mood}|{stamp}|{segment_speed(seg, s)}|{s["num_step"]}'
+    vid = voice["id"] if voice else p.get("voice_id")
+    raw = f'{seg["tts_text"]}|{vid}|{mood}|{stamp}|{segment_speed(seg, s)}|{s["num_step"]}'
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 
 def _legacy_key(seg: dict, p: dict, voice: Optional[dict]) -> Optional[str]:
     """Audio made by the first app version (no moods) stays valid if nothing changed."""
     _, mood, _ = resolve_prompt(voice, seg, p["settings"])
-    if mood or float(seg.get("speed") or 1.0) != 1.0:
+    if mood or seg.get("voice") or float(seg.get("speed") or 1.0) != 1.0:
         return None
     s = p["settings"]
     raw = f'{seg["tts_text"]}|{p.get("voice_id")}|{s["speed"]}|{s["num_step"]}'
@@ -207,9 +250,13 @@ def _legacy_key(seg: dict, p: dict, voice: Optional[dict]) -> Optional[str]:
 
 def segment_view(seg: dict, p: dict, voice: Optional[dict] = None) -> dict:
     out = dict(seg)
-    _, mood_used, warning = resolve_prompt(voice, seg, p["settings"])
+    seg_voice, voice_warning = segment_voice(seg, voice)
+    _, mood_used, warning = resolve_prompt(seg_voice, seg, p["settings"])
     out["mood_used"] = mood_used
     out["mood_warning"] = warning
+    out["voice_used"] = seg_voice["name"] if seg.get("voice") and seg_voice and not voice_warning else None
+    out["voice_id_used"] = seg_voice["id"] if seg_voice else None
+    out["voice_warning"] = voice_warning
     skipped = ignored_tags(seg["text"])
     out["tag_warning"] = f"ข้ามแท็กที่แอปไม่รู้จัก (ไม่ถูกอ่านออกเสียง): {' '.join(skipped)}" if skipped else None
     has_audio = bool(seg.get("audio_key")) and (project_dir(p["id"]) / "segments" / f'{seg["id"]}.wav').exists()
@@ -253,11 +300,11 @@ def make_segments(script: str, settings: dict, old: List[dict]) -> List[dict]:
     target = int(settings.get("target_chars", 150))
     pool: Dict[tuple, List[dict]] = {}
     for s in old:
-        pool.setdefault((s["text"], s.get("mood"), s.get("speed", 1.0)), []).append(s)
+        pool.setdefault((s["text"], s.get("mood"), s.get("speed", 1.0), s.get("voice")), []).append(s)
     d = user_dictionary()
     out = []
     for seg in split_script(script, target_chars=target, max_chars=int(target * 1.45), min_chars=max(20, target // 4)):
-        reuse = pool.get((seg.text, seg.mood, seg.speed))
+        reuse = pool.get((seg.text, seg.mood, seg.speed, seg.voice))
         base = reuse.pop(0) if reuse else {"id": uuid.uuid4().hex[:8], "status": "pending"}
         base.update(
             text=seg.text,
@@ -269,6 +316,7 @@ def make_segments(script: str, settings: dict, old: List[dict]) -> List[dict]:
             speed=seg.speed,
             extra_pause=seg.extra_pause,
             section_title=seg.section_title,
+            voice=seg.voice,
         )
         out.append(base)
     return out
@@ -334,7 +382,7 @@ class Jobs:
                 continue
             st["current"] = sid
             voice = _voice_or_none(p["voice_id"])
-            prompt, _, _ = resolve_prompt(voice, seg, p["settings"])
+            prompt, _, _ = resolve_prompt(segment_voice(seg, voice)[0], seg, p["settings"])
             t0 = time.time()
             try:
                 if prompt is None:
@@ -352,7 +400,7 @@ class Jobs:
                 p = load_project(pid)
                 for s in p["segments"]:
                     if s["id"] == sid:
-                        if (s["tts_text"], s.get("mood"), s.get("speed")) == (seg["tts_text"], seg.get("mood"), seg.get("speed")):
+                        if (s["tts_text"], s.get("mood"), s.get("speed"), s.get("voice")) == (seg["tts_text"], seg.get("mood"), seg.get("speed"), seg.get("voice")):
                             s.update(result)
                         break
                 save_project(p)
@@ -562,6 +610,7 @@ def create_voice(name: str = Form(...), ref_text: str = Form(""), file: UploadFi
     meta = {"id": vid, "name": name.strip() or "เสียงใหม่", "ref_text": text, "ref_file": ref_path.name,
             "ref_seconds": dur, "auto_transcribed": not ref_text.strip(), "created": time.time()}
     _write_json(d / "meta.json", meta)
+    _invalidate_voice_index()
     return meta
 
 
@@ -584,6 +633,7 @@ def update_voice(vid: str, body: VoiceUpdate):
         meta["auto_transcribed"] = False
         meta["rebuilt"] = time.time()
     _write_json(d / "meta.json", meta)
+    _invalidate_voice_index()
     return meta
 
 
@@ -596,6 +646,7 @@ def delete_voice(vid: str):
     trash = DATA_DIR / "trash"
     trash.mkdir(exist_ok=True)
     shutil.move(str(voice_dir(vid)), str(trash / f"voice-{vid}"))
+    _invalidate_voice_index()
     return {"ok": True}
 
 
@@ -669,6 +720,7 @@ def add_mood(vid: str, mood: str = Form(...), ref_text: str = Form(""), file: Up
     moods[mood] = {"dir": sub, "ref_file": ref_path.name, "ref_text": text, "auto_transcribed": not ref_text.strip(),
                    "ref_seconds": audio_utils.duration_of(ref_path), "created": time.time()}
     _write_json(voice_dir(vid) / "meta.json", voice)
+    _invalidate_voice_index()
     if old:  # replaced: move the old clip to trash
         trash = DATA_DIR / "trash"
         trash.mkdir(exist_ok=True)
@@ -688,6 +740,7 @@ def update_mood(vid: str, mood: str, body: VoiceUpdate):
             raise HTTPException(400, f"สร้างเสียงไม่สำเร็จ: {e}")
         m["auto_transcribed"] = False
         _write_json(voice_dir(vid) / "meta.json", voice)
+        _invalidate_voice_index()
     return voice
 
 
@@ -700,6 +753,7 @@ def delete_mood(vid: str, mood: str):
     shutil.move(str(voice_dir(vid) / "moods" / m["dir"]), str(trash / f"mood-{vid}-{m['dir']}"))
     del voice["moods"][mood]
     _write_json(voice_dir(vid) / "meta.json", voice)
+    _invalidate_voice_index()
     return voice
 
 
@@ -1204,13 +1258,13 @@ def _export_split(p: dict, fmt: str):
             dur = round(len(x) / sr, 3)
             gap = pause if n < last else 0
             title = seg.get("section_title") or f"ช่วงที่ {seg['section'] + 1}"
-            rows.append([n, name, title, seg["text"], seg["tts_text"], seg.get("mood_used") or "", dur,
+            rows.append([n, name, title, seg["text"], seg["tts_text"], seg.get("mood_used") or "", seg.get("voice_used") or "", dur,
                          round(gap, 2), round(t, 3)])
             labels.append(f"{t:.3f}\t{t + dur:.3f}\t{n} {seg['text']}")
             t += dur + gap
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["ลำดับ", "ไฟล์", "หัวข้อ", "ข้อความ", "ข้อความที่โมเดลอ่าน", "อารมณ์", "ความยาว (วินาที)",
+        w.writerow(["ลำดับ", "ไฟล์", "หัวข้อ", "ข้อความ", "ข้อความที่โมเดลอ่าน", "อารมณ์", "เสียงตัวละคร", "ความยาว (วินาที)",
                     "หยุดหลังประโยค (วินาที)", "เริ่มที่วินาที (ในไฟล์รวม)"])
         w.writerows(rows)
         z.writestr("รายการประโยค.csv", "﻿" + buf.getvalue())  # BOM so Excel shows Thai

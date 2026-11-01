@@ -136,6 +136,10 @@ def _expand_mai_yamok(text: str) -> str:
 #   speed          [ช้า] [เร็ว] ...      -> speed for the rest of the paragraph
 #   pause          [หยุด] [หยุด 2]       -> extra silence at that point
 #   reset          [ปกติ]                -> back to the default mood and speed
+#   voice          [เสียง V05]           -> read with another voice from the
+#                  library until the end of the paragraph (or the next voice
+#                  tag); the mood goes back to that voice's main clip
+#                  [เสียงหลัก]           -> back to the episode's voice
 
 NONVERBAL_TAGS = {
     "laughter", "sigh", "confirmation-en", "question-en", "question-ah", "question-oh",
@@ -160,6 +164,8 @@ NONVERBAL_ALIASES: Dict[str, str] = {
 }
 SPEED_TAGS: Dict[str, float] = {"ช้ามาก": 0.78, "ช้า": 0.88, "เร็ว": 1.12, "เร็วมาก": 1.25}
 RESET_TAGS = {"ปกติ"}
+VOICE_RESET_TAGS = {"เสียงหลัก", "เสียง หลัก", "เสียงผู้เล่า", "เสียง ผู้เล่า"}
+_VOICE_TAG = re.compile(r"^เสียง\s*[:：]?\s+(\S.*)$|^เสียง\s*[:：]\s*(\S.*)$")
 SUGGESTED_MOODS = ["ผ่อนคลาย", "ตื่นเต้น", "จริงจัง", "อบอุ่น", "กระซิบ", "เศร้า", "ลึกลับ", "สนุก"]
 
 TAG_RE = re.compile(r"\[([^\[\]\n]{1,40})\]")
@@ -180,6 +186,11 @@ def classify_tag(content: str):
         return "speed", SPEED_TAGS[c]
     if c in RESET_TAGS:
         return "reset", None
+    if c in VOICE_RESET_TAGS:
+        return "voice", ""
+    v = _VOICE_TAG.match(c)
+    if v and not any(w in c for w in ("เงียบ", "เว้น", "หยุด")):
+        return "voice", (v.group(1) or v.group(2)).strip()
     m = _PAUSE_TAG.match(c)
     if m:
         try:
@@ -188,12 +199,13 @@ def classify_tag(content: str):
             return "pause", 1.0
     if _CMU.match(c):
         return "raw", c  # passed to the model as is
-    if _MOOD_NAME.match(c) and len(c) <= 20:
+    silence = any(w in c for w in ("เงียบ", "เว้น", "หยุด"))
+    if _MOOD_NAME.match(c) and len(c) <= 20 and not silence:
         return "mood", c
     # A stage direction the app can't act on, e.g. [เสียงเงียบ ลมหายใจ แล้วพูดช้าๆ].
     # Never sent to the model (it would be read aloud). One that asks for
     # silence becomes a pause.
-    if any(w in c for w in ("เงียบ", "เว้น", "หยุด")):
+    if silence:
         return "pause", 1.0
     return "ignore", c
 
@@ -305,6 +317,7 @@ class Segment:
     speed: float = 1.0  # multiplier on top of the project speed
     extra_pause: float = 0.0  # seconds added after this segment ([หยุด])
     section_title: str = ""  # from a "# heading" line
+    voice: Optional[str] = None  # voice name from a [เสียง ...] tag; None = the project's voice
 
 
 # Boundary strength after a unit: where is it natural to stop and breathe?
@@ -538,14 +551,14 @@ def split_script(script: str, target_chars: int = 150, max_chars: int = 220, min
         if not text:
             return
         before = len(segments)
-        mood, speed, buf = None, 1.0, ""
+        mood, speed, voice, buf = None, 1.0, None, ""
 
         def emit(mid_line: bool = False):
             nonlocal buf
             if TAG_RE.sub("", buf).strip():
                 for t, strong in split_paragraph(buf.strip(), target_chars, max_chars, min_chars):
                     segments.append(Segment(t.strip(), "sentence" if strong else "clause", section, para_idx, mood, speed,
-                                            section_title=title))
+                                            section_title=title, voice=voice))
                 # cut by a tag in the middle of a line: only a short breath
                 if mid_line and segments[-1].text.rstrip()[-1:] not in SENTENCE_END:
                     segments[-1].pause = "clause"
@@ -568,6 +581,8 @@ def split_script(script: str, target_chars: int = 150, max_chars: int = 220, min
                 speed = val
             elif kind == "reset":
                 mood, speed = None, 1.0
+            elif kind == "voice":
+                voice, mood = (val or None), None
             elif kind == "pause" and segments:
                 segments[-1].extra_pause = round(segments[-1].extra_pause + val, 2)
         buf += text[last:]

@@ -16,6 +16,13 @@ async function presets() {
 }
 const projectVoice = () => state.voices.find(v => v.id === state.project?.voice_id);
 const voiceMoods = v => Object.keys(v?.moods || {});
+const segVoice = s => state.voices.find(v => v.id === s.voice_id_used) || projectVoice();
+// short name for a [เสียง ...] tag: the first word when no other voice starts with it
+function voiceTagName(v, all = state.voices) {
+  const first = (v.name || "").trim().split(/\s+/)[0];
+  const same = all.filter(x => (x.name || "").trim().split(/\s+/)[0].toLowerCase() === first.toLowerCase());
+  return same.length === 1 ? first : v.name.trim();
+}
 const STATE_LABEL = { done: "เสร็จ", pending: "รอสร้าง", stale: "ต้องสร้างใหม่", error: "ผิดพลาด", running: "กำลังสร้าง…" };
 
 async function api(path, opts = {}) {
@@ -322,10 +329,12 @@ function renderTagbar() {
   const pr = state.presets;
   const moods = voiceMoods(projectVoice());
   const missing = pr.suggested_moods.filter(m => !moods.includes(m));
+  const others = state.voices.filter(v => v.id !== state.project?.voice_id);
   const btn = (tag, cls = "", title = "") => `<button class="tagbtn ${cls}" data-tag="${esc(tag)}" title="${esc(title)}">${esc(tag)}</button>`;
   $("#tagbar").innerHTML = `
     <div class="tag-group"><span>อารมณ์</span>${moods.map(m => btn(`[${m}]`, "mood", "เปลี่ยนอารมณ์จนจบย่อหน้า")).join("")}${missing.map(m => btn(`[${m}]`, "mood missing", "เสียงนี้ยังไม่มีคลิปอารมณ์นี้ (เพิ่มได้ในคลังเสียง) ระหว่างนี้จะใช้คลิปหลัก")).join("")}</div>
     <div class="tag-group"><span>เสียงประกอบ</span>${Object.keys(pr.sounds).map(s => btn(`[${s}]`, "", "เสียง [" + pr.sounds[s] + "] ใส่ในประโยค")).join("")}</div>
+    ${others.length ? `<div class="tag-group"><span>เสียงตัวละคร</span>${others.map(v => btn(`[เสียง ${voiceTagName(v)}]`, "voice", `อ่านด้วยเสียง “${v.name}” จนจบย่อหน้า${voiceMoods(v).length ? " · อารมณ์ที่มี: " + voiceMoods(v).join(" ") : " · ยังไม่มีคลิปอารมณ์"}`)).join("")}${btn("[เสียงหลัก]", "voice", "กลับไปใช้เสียงหลักของตอน")}</div>` : ""}
     <div class="tag-group"><span>จังหวะ</span>${Object.keys(pr.speeds).map(s => btn(`[${s}]`, "", "ความเร็ว ×" + pr.speeds[s] + " จนจบย่อหน้า")).join("")}${btn("[หยุด 1]", "", "เว้นเงียบ 1 วินาที")}${btn("[หยุด 2]", "", "เว้นเงียบ 2 วินาที")}${btn("[ปกติ]", "", "กลับเป็นอารมณ์และความเร็วปกติ")}</div>`;
 }
 $("#tagbar").addEventListener("click", e => {
@@ -417,7 +426,8 @@ function renderProject() {
         <div>
           <div class="seg-text" title="ดับเบิลคลิกเพื่อแก้ไข">${esc(s.text)}</div>
           ${showTts ? `<div class="seg-tts">อ่านว่า: ${esc(s.tts_text)}</div>` : ""}
-          <div class="seg-meta">${moodSelect(s)}${s.speed && s.speed !== 1 ? `<span class="meta-chip">ความเร็ว ×${s.speed}</span>` : ""}${s.extra_pause ? `<span class="meta-chip">หยุดเพิ่ม ${s.extra_pause} วิ</span>` : ""}</div>
+          <div class="seg-meta">${s.voice_used ? `<span class="meta-chip voice-chip" title="อ่านด้วยเสียงนี้ (จากแท็ก [เสียง ...] ในบท)">🎙 ${esc(s.voice_used)}</span>` : ""}${moodSelect(s)}${s.speed && s.speed !== 1 ? `<span class="meta-chip">ความเร็ว ×${s.speed}</span>` : ""}${s.extra_pause ? `<span class="meta-chip">หยุดเพิ่ม ${s.extra_pause} วิ</span>` : ""}</div>
+          ${s.voice_warning ? `<div class="seg-warn">⚠ ${esc(s.voice_warning)}</div>` : ""}
           ${s.mood_warning ? `<div class="seg-warn">⚠ ${esc(s.mood_warning)}</div>` : ""}
           ${s.tag_warning ? `<div class="seg-warn">⚠ ${esc(s.tag_warning)}</div>` : ""}
           ${s.state === "error" && s.error ? `<div class="seg-err">${esc(s.error)}</div>` : ""}
@@ -448,7 +458,7 @@ function renderProject() {
 }
 
 function moodSelect(s) {
-  const moods = voiceMoods(projectVoice());
+  const moods = voiceMoods(segVoice(s));
   const def = state.project.settings.default_mood;
   const scriptLabel = s.mood ? `[${s.mood}] จากบท` : `อารมณ์หลัก${def ? " (" + def + ")" : ""}`;
   const opts = [["__script__", scriptLabel], ["__base__", "คลิปหลัก (ปกติ)"], ...moods.map(m => [m, m])];

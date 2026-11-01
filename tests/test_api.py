@@ -237,3 +237,39 @@ def test_quality_24_steps_offered_and_used(app_env, monkeypatch):
     client.post(f"/api/projects/{p['id']}/generate", json={"mode": "all"})
     _wait(lambda: (client.get(f"/api/projects/{p['id']}").json()["job"] or {}).get("state") == "finished", 30)
     assert seen and set(seen) == {24}
+
+
+def test_voice_tag_reads_with_another_voice_and_its_moods(app_env, monkeypatch):
+    client, main, _ = app_env
+    wav = ("clip.wav", _wav_bytes(), "audio/wav")
+    narrator = client.post("/api/voices", data={"name": "ผู้เล่าหลัก", "ref_text": "ข้อความ"}, files={"file": wav}).json()
+    grandma = client.post("/api/voices", data={"name": "V05 ยาย 53", "ref_text": "ข้อความ"}, files={"file": wav}).json()
+    r = client.post(f"/api/voices/{grandma['id']}/moods", data={"mood": "เศร้า", "ref_text": "ข้อความ"}, files={"file": wav})
+    assert r.status_code == 200, r.text
+    script = "ผู้เล่าเริ่ม\n\n[เสียง V05][เศร้า] หลานเอ๊ย ยายเหนื่อยแล้ว\n\n[เสียง ไม่มีเสียงนี้] ประโยคนี้ใช้เสียงหลัก"
+    p = client.post("/api/projects", json={"title": "หลายเสียง", "voice_id": narrator["id"], "script": script}).json()
+    segs = p["segments"]
+    assert [s["voice_used"] for s in segs] == [None, "V05 ยาย 53", None]
+    assert segs[1]["voice_id_used"] == grandma["id"] and segs[1]["mood_used"] == "เศร้า"
+    assert segs[1]["mood_warning"] is None and segs[1]["voice_warning"] is None
+    assert segs[0]["voice_id_used"] == narrator["id"]
+    assert "ไม่มีเสียงนี้" in segs[2]["voice_warning"] and segs[2]["voice_id_used"] == narrator["id"]
+
+    used = []
+    real = main.engine.synthesize
+    monkeypatch.setattr(main.engine, "synthesize", lambda text, prompt, *a, **k: used.append((text, str(prompt))) or real(text, prompt, *a, **k))
+    client.post(f"/api/projects/{p['id']}/generate", json={"mode": "missing"})
+    _wait(lambda: (client.get(f"/api/projects/{p['id']}").json()["job"] or {}).get("state") == "finished", 30)
+    by_text = dict(used)
+    mood_dir = client.get("/api/voices").json()
+    grandma_now = next(v for v in mood_dir if v["id"] == grandma["id"])
+    assert by_text["ผู้เล่าเริ่ม"].endswith(f"{narrator['id']}/prompt.pt")
+    assert f"{grandma['id']}/moods/{grandma_now['moods']['เศร้า']['dir']}/prompt.pt" in by_text["หลานเอ๊ย ยายเหนื่อยแล้ว"]
+    view = client.get(f"/api/projects/{p['id']}").json()
+    assert view["counts"]["done"] == 3
+
+    # changing the voice in the script makes only that sentence need new audio
+    script2 = script.replace("[เสียง V05][เศร้า]", "[เสียงหลัก]")
+    client.put(f"/api/projects/{p['id']}", json={"script": script2})
+    states = [s["state"] for s in client.get(f"/api/projects/{p['id']}").json()["segments"]]
+    assert states == ["done", "pending", "done"]

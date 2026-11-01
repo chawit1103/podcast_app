@@ -221,3 +221,6 @@ input[type=range] { padding: 0; accent-color: var(--accent); }
   .script-col { position: static; }
   .topbar { flex-wrap: wrap; }
 }
+
+.voice-chip { background: #eef3f8; border-color: #c9d8e6; }
+.tagbtn.voice { border-style: dashed; }

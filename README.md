@@ -164,7 +164,7 @@ python podcast_app/server/main.py
 
 ```bash
 cd ~/OmniVoice
-pip install -r podcast_app/requirements-dev.txt     # ครั้งแรก
+python3 -m pip install -r podcast_app/requirements-dev.txt   # ครั้งแรก
 bash podcast_app/run_tests.sh                      # ไม่ต้องใช้โมเดล GPU หรือ key
 ```
 

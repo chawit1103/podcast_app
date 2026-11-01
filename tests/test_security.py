@@ -118,7 +118,9 @@ def test_token_login_sets_cookie_and_allows_lan_host(app, monkeypatch):
     "host,token,ok",
     [("127.0.0.1", "", True), ("localhost", "", True), ("::1", "", True),
      ("0.0.0.0", "", False), ("0.0.0.0", "short", False), ("192.168.1.5", "", False),
-     ("0.0.0.0", TOKEN, True)],
+     ("0.0.0.0", TOKEN, True),
+     ("0.0.0.0", "<16+ characters>", False),  # README placeholder pasted as-is
+     ("0.0.0.0", "aaaaaaaaaaaaaaaaaaaa", False), ("0.0.0.0", "my secret token 123", False)],
 )
 def test_check_bind(app, host, token, ok):
     _, main = app

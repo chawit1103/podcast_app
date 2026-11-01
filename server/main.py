@@ -420,8 +420,9 @@ def check_bind(host: str, token: str) -> Optional[str]:
     """Error message if serving `host` would expose the app without a token."""
     if _host_only(host) in LOOPBACK:
         return None
-    if len(token) < 16:
-        return ("ไม่เปิดให้เครื่องอื่นในวงแลนเข้าถึงโดยไม่มีรหัสผ่าน: ตั้ง PODCAST_AUTH_TOKEN (อย่างน้อย 16 ตัวอักษร) "
+    if len(token) < 16 or any(c.isspace() or c in "<>'\"" for c in token) or len(set(token)) < 6:
+        return ("ไม่เปิดให้เครื่องอื่นในวงแลนเข้าถึงโดยไม่มีรหัสผ่านที่ปลอดภัย: ตั้ง PODCAST_AUTH_TOKEN "
+                "(อย่างน้อย 16 ตัว ไม่มีช่องว่างหรือ < > เช่น สร้างด้วย  openssl rand -hex 16) "
                 f"หรือใช้ HOST=127.0.0.1 (refusing to listen on {host} without PODCAST_AUTH_TOKEN)")
     return None
 

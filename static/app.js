@@ -2,7 +2,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const state = { voices: [], project: null, poll: null, playQueue: null, dict: { user: {}, defaults: {} }, presets: null };
+const state = { voices: [], project: null, poll: null, playQueue: null, focus: null, dict: { user: {}, defaults: {} }, presets: null };
 const encM = m => encodeURIComponent(m);
 async function presets() {
   if (!state.presets) {
@@ -433,6 +433,7 @@ function renderProject() {
       if (s.pause === "paragraph") html += `<div class="para-gap"></div>`;
     });
     wrap.innerHTML = html;
+    markFocus();
   }
   renderOutline();
   // buttons
@@ -672,9 +673,54 @@ function stopPlayback() {
   $$(".seg.playing").forEach(r => r.classList.remove("playing"));
   $("#btn-play-all").textContent = "▶ ฟังต่อเนื่อง";
 }
+// where "ฟังต่อเนื่อง" starts: the sentence the user last clicked/edited,
+// or the sentence under the cursor in the script box
+function setFocusSeg(id) {
+  state.focus = { type: "seg", id };
+  markFocus();
+}
+function markFocus() {
+  $$(".seg.focused").forEach(r => r.classList.remove("focused"));
+  if (state.focus?.type === "seg") $(`.seg[data-id="${state.focus.id}"]`)?.classList.add("focused");
+}
+function segAtScriptCaret() {
+  const ta = $("#p-script"), script = ta.value, pos = ta.selectionStart;
+  let from = 0, best = null;
+  for (const s of state.project.segments) {
+    const key = s.text.replace(/\s+/g, " ").trim().slice(0, 12);
+    if (!key) continue;
+    const at = script.indexOf(key, from);
+    if (at < 0) continue;
+    if (at > pos) break;
+    best = s;
+    from = at + key.length;
+  }
+  return best?.id;
+}
+function playStartId() {
+  const segs = state.project.segments, has = id => id && segs.some(s => s.id === id);
+  const f = state.focus;
+  if (f?.type === "seg" && has(f.id)) return f.id;
+  if (f?.type === "script") { const id = segAtScriptCaret(); if (has(id)) return id; }
+  return segs[0]?.id;
+}
+$("#segments").addEventListener("pointerdown", e => {
+  const row = e.target.closest(".seg");
+  if (row) setFocusSeg(row.dataset.id);
+});
+$("#segments").addEventListener("focusin", e => {
+  const row = e.target.closest(".seg");
+  if (row) setFocusSeg(row.dataset.id);
+});
+for (const ev of ["focus", "click", "keyup", "select"]) {
+  $("#p-script").addEventListener(ev, () => {
+    state.focus = { type: "script" };
+    markFocus();
+  });
+}
 $("#btn-play-all").onclick = () => {
   if (state.playQueue?.continuous) return stopPlayback();
-  const first = $(".seg.playing")?.dataset.id || state.project.segments[0]?.id;
+  const first = playStartId();
   if (!first) return;
   playFrom(first, true);
   $("#btn-play-all").textContent = "■ หยุดฟัง";

@@ -214,3 +214,26 @@ def test_bad_ids_rejected(app_env):
     client, _, _ = app_env
     assert client.get("/api/projects/..%2Fetc").status_code in (400, 404)
     assert client.put("/api/voices/bad.id", json={"name": "x"}).status_code == 400
+
+
+def test_quality_24_steps_offered_and_used(app_env, monkeypatch):
+    """The quality menu offers 16 / 24 / 32 and the chosen value reaches the engine."""
+    client, main, _ = app_env
+    html = client.get("/").text
+    for v in ("32", "24", "16"):
+        assert f'<option value="{v}">' in html
+    meta = _make_voice(client, "ข้อความ")
+    p = client.post("/api/projects", json={"title": "24 ขั้น", "voice_id": meta["id"], "script": "สวัสดีครับ"}).json()
+    r = client.put(f"/api/projects/{p['id']}", json={"settings": {"num_step": 24}})
+    assert r.status_code == 200 and r.json()["settings"]["num_step"] == 24
+    seen = []
+    real = main.engine.synthesize
+
+    def spy(text, prompt, speed=1.0, num_step=32, timeout=None):
+        seen.append(num_step)
+        return real(text, prompt, speed, num_step, timeout)
+
+    monkeypatch.setattr(main.engine, "synthesize", spy)
+    client.post(f"/api/projects/{p['id']}/generate", json={"mode": "all"})
+    _wait(lambda: (client.get(f"/api/projects/{p['id']}").json()["job"] or {}).get("state") == "finished", 30)
+    assert seen and set(seen) == {24}

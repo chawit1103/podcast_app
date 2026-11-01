@@ -9,6 +9,9 @@ Environment:
   OMNIVOICE_ASR_MODEL   Whisper model for auto-transcription (default: Core's)
   OMNIVOICE_ASR_DEVICE  device for Whisper, e.g. cpu to keep GPU / MPS memory free
   PODCAST_MAX_REF_MB    largest reference clip accepted (default 50)
+  OMNIVOICE_BACKEND     torch (default) or mlx; the app also remembers the choice
+  OMNIVOICE_MLX_MODEL   MLX weights (default mlx-community/OmniVoice-bf16)
+  PODCAST_MLX_PYTHON    Python of the MLX environment (default podcast_app/.mlx-venv)
   PODCAST_LOCK_TIMEOUT  seconds an interactive request (preview, new voice) waits
                         for a running generation before answering 'busy' (default 300)
 
@@ -22,6 +25,7 @@ Lifecycle (all model calls are serialised by one lock):
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import threading
@@ -34,6 +38,8 @@ log = logging.getLogger("engine")
 
 SAMPLE_RATE = 24000
 _MISSING = object()
+BACKENDS = ("torch", "mlx")
+APP_DIR = Path(__file__).resolve().parents[1]
 
 
 def _pick_device() -> str:
@@ -106,6 +112,13 @@ class Engine:
         self.state = "idle"  # idle | loading | ready | error
         self.error: Optional[str] = None
         self.device = "mock" if self.mock else None
+        backend = (os.environ.get("OMNIVOICE_BACKEND") or "torch").strip().lower()
+        self.backend = backend if backend in BACKENDS else "torch"
+        self.mlx_model = os.environ.get("OMNIVOICE_MLX_MODEL") or "mlx-community/OmniVoice-bf16"
+        data_dir = Path(os.environ.get("PODCAST_DATA_DIR") or APP_DIR / "data")
+        self.work_dir = data_dir / "cache" / "mlx"
+        self.mlx_log = data_dir / "logs" / "mlx_worker.log"
+        self._mlx = None  # MlxWorker when backend == "mlx"
         self._model = None
         self._asr_loaded = False  # fallback if Core stops exposing _asr_pipe
         self._state_lock = threading.Lock()  # guards state transitions
@@ -124,26 +137,32 @@ class Engine:
         threading.Thread(target=self._load, name="omnivoice-load", daemon=True).start()
         return True
 
+    def _build_torch_model(self):
+        import torch
+        from omnivoice import OmniVoice
+
+        device = _pick_device()
+        dtype = torch.float32 if device == "cpu" else torch.float16
+        if os.environ.get("OMNIVOICE_DTYPE") == "float32":
+            dtype = torch.float32
+        kwargs = {}
+        if self.asr_model_name:
+            kwargs["asr_model_name"] = self.asr_model_name
+        if self.asr_device:
+            kwargs["asr_device"] = self.asr_device
+        log.info("Loading %s on %s (%s)", self.model_name, device, dtype)
+        return OmniVoice.from_pretrained(self.model_name, device_map=device, dtype=dtype, **kwargs), device
+
     def _load(self) -> None:
         if self.mock:
             with self._state_lock:
                 self.state = "ready"
             return
+        if self.backend == "mlx":
+            self._load_mlx()
+            return
         try:
-            import torch
-            from omnivoice import OmniVoice
-
-            device = _pick_device()
-            dtype = torch.float32 if device == "cpu" else torch.float16
-            if os.environ.get("OMNIVOICE_DTYPE") == "float32":
-                dtype = torch.float32
-            kwargs = {}
-            if self.asr_model_name:
-                kwargs["asr_model_name"] = self.asr_model_name
-            if self.asr_device:
-                kwargs["asr_device"] = self.asr_device
-            log.info("Loading %s on %s (%s)", self.model_name, device, dtype)
-            model = OmniVoice.from_pretrained(self.model_name, device_map=device, dtype=dtype, **kwargs)
+            model, device = self._build_torch_model()
         except Exception as e:  # depends on the machine / network
             log.exception("Model failed to load")
             with self._state_lock:
@@ -158,6 +177,88 @@ class Engine:
             self._prompt_cache.clear()
             self.state = "ready"
         log.info("Model ready")
+
+    def _load_mlx(self) -> None:
+        import mlx_backend
+
+        try:
+            import omnivoice  # noqa: F401  Core helpers (length, post-processing) are needed too
+
+            worker = mlx_backend.MlxWorker(self.mlx_log)
+            info = worker.start(self.mlx_model)
+        except Exception as e:
+            log.exception("MLX backend failed to start")
+            with self._state_lock:
+                self.state = "error"
+                self.error = f"{type(e).__name__}: {e}"
+            return
+        with self._lock, self._state_lock:
+            if self._mlx is not None:
+                self._mlx.stop()
+            self._mlx = worker
+            self.device = "mlx"
+            self._prompt_cache.clear()
+            self.state = "ready"
+        log.info("MLX model ready (%ss)", info.get("seconds"))
+
+    # --------------------------------------------------------------- backend
+    def backends(self) -> dict:
+        import mlx_backend
+
+        ok, why = mlx_backend.availability()
+        return {"torch": True, "mlx": ok, "mlx_hint": why}
+
+    def set_backend(self, name: str) -> bool:
+        """Switch between PyTorch and MLX; reloads in the background. True if it changed."""
+        name = (name or "").strip().lower()
+        if name not in BACKENDS:
+            raise ValueError(f"ไม่รู้จักตัวประมวลผล {name!r}")
+        if name == "mlx":
+            import mlx_backend
+
+            ok, why = mlx_backend.availability()
+            if not ok:
+                raise ValueError(why)
+        with self._lock, self._state_lock:
+            if self.state == "loading":
+                raise RuntimeError("กำลังโหลดโมเดลอยู่ ลองใหม่อีกครั้ง")
+            if name == self.backend and self.state == "ready":
+                return False
+            self._release_all()
+            self.backend = name
+            self.state = "idle"
+            self.error = None
+        self.start_loading()
+        return True
+
+    def shutdown(self) -> None:
+        with self._state_lock:
+            if self._mlx is not None:
+                self._mlx.stop()
+                self._mlx = None
+
+    def _release_all(self) -> None:
+        if self._mlx is not None:
+            self._mlx.stop()
+            self._mlx = None
+        self._release_torch()
+        self._prompt_cache.clear()
+
+    def _release_torch(self) -> None:
+        if self._model is None:
+            return
+        self._model = None
+        self._asr_loaded = False
+        gc.collect()
+        try:
+            import torch
+
+            if torch.backends.mps.is_available():
+                torch.mps.empty_cache()
+            elif torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
     def _require_ready(self) -> None:
         state = self.state
@@ -209,15 +310,26 @@ class Engine:
                 ref_text = ref_text or "ข้อความในคลิปเสียงตัวอย่าง (mock)"
                 _atomic_write(out_path, lambda tmp: tmp.write_text(ref_text, encoding="utf-8"))
                 return ref_text
-            if ref_text is None:
-                self._ensure_asr()
-            prompt = self._model.create_voice_clone_prompt(ref_audio=str(ref_audio), ref_text=ref_text)
-            used_text = (getattr(prompt, "ref_text", None) or "").strip()
-            if ref_text is None and not used_text.strip(" .。!?"):
-                raise ValueError("ถอดเสียงจากคลิปไม่ได้ข้อความ กรุณาพิมพ์ข้อความที่พูดในคลิปเอง")
-            _atomic_write(out_path, lambda tmp: prompt.save(str(tmp)))
-            self._prompt_cache.pop(str(out_path), None)
-            return ref_text if ref_text is not None else used_text
+            temporary = False
+            if self._model is None:  # MLX backend: PyTorch encodes voices, then is released
+                try:
+                    self._model, _ = self._build_torch_model()
+                except Exception as e:
+                    raise RuntimeError(f"โหลดโมเดลสำหรับสร้างเสียงใหม่ไม่สำเร็จ ({type(e).__name__}: {e})") from e
+                temporary = True
+            try:
+                if ref_text is None:
+                    self._ensure_asr()
+                prompt = self._model.create_voice_clone_prompt(ref_audio=str(ref_audio), ref_text=ref_text)
+                used_text = (getattr(prompt, "ref_text", None) or "").strip()
+                if ref_text is None and not used_text.strip(" .。!?"):
+                    raise ValueError("ถอดเสียงจากคลิปไม่ได้ข้อความ กรุณาพิมพ์ข้อความที่พูดในคลิปเอง")
+                _atomic_write(out_path, lambda tmp: prompt.save(str(tmp)))
+                self._prompt_cache.pop(str(out_path), None)
+                return ref_text if ref_text is not None else used_text
+            finally:
+                if temporary:
+                    self._release_torch()
 
     def _load_prompt(self, path: Path):
         from omnivoice import VoiceClonePrompt
@@ -241,6 +353,8 @@ class Engine:
         with _Acquired(self._lock, timeout):
             if self.mock:
                 return _mock_audio(text, speed)
+            if self.backend == "mlx":
+                return self._synthesize_mlx(text, Path(prompt_path), speed, num_step)
             prompt = self._load_prompt(Path(prompt_path))
             audio = self._model.generate(
                 text=text,
@@ -251,6 +365,37 @@ class Engine:
                 class_temperature=0.0,  # deterministic: same text -> same voice
             )
             return np.asarray(audio[0], dtype=np.float32)
+
+
+    def _synthesize_mlx(self, text: str, prompt_path: Path, speed: float, num_step: int) -> np.ndarray:
+        """Caller holds self._lock."""
+        import mlx_backend as mb
+
+        if self._mlx is None or not self._mlx.alive():
+            with self._state_lock:
+                self.state = "error"
+                self.error = "MLX หยุดทำงาน — กดโหลดโมเดลใหม่ หรือเปลี่ยนไปใช้ PyTorch"
+            raise RuntimeError(self.error)
+        prompt = self._load_prompt(prompt_path)
+        tokens = mb.ref_tokens_array(prompt)
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        ref_file, out_file = self.work_dir / "ref_tokens.npy", self.work_dir / "out.npy"
+        np.save(ref_file, tokens)
+        duration = mb.estimate_duration_s(text, prompt.ref_text, int(tokens.shape[0]), speed)
+        try:
+            self._mlx.request(
+                {"cmd": "synth", "text": text, "ref_tokens": str(ref_file), "ref_text": prompt.ref_text,
+                 "duration_s": duration, "num_steps": int(num_step), "language": "th",
+                 "class_temperature": 0.0, "out": str(out_file)},
+                timeout=max(120.0, 30.0 * duration),
+            )
+        except mb.WorkerError as e:
+            with self._state_lock:
+                self.state = "error"
+                self.error = str(e)
+            raise
+        raw = np.load(out_file)
+        return mb.post_process(raw, getattr(prompt, "ref_rms", None))
 
 
 def _atomic_write(path: Path, writer) -> None:

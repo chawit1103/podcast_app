@@ -70,3 +70,14 @@ def test_voice_clone_prompt_save_load():
     assert "save" in m and "load" in m
     fields = {n.target.id for n in cls.body if isinstance(n, ast.AnnAssign)}
     assert "ref_text" in fields
+
+
+def test_private_helpers_used_by_mlx_backend():
+    """mlx_backend reuses Core's length estimate and post-processing (private methods)."""
+    m = _methods(_classes()["OmniVoice"])
+    assert _args(m["_estimate_target_tokens"])[:4] == ["self", "text", "ref_text", "num_ref_audio_tokens"]
+    assert "speed" in _args(m["_estimate_target_tokens"])
+    assert _args(m["_post_process_audio"])[:4] == ["self", "generated_audio", "ref_rms", "gen_config"]
+    cfg = _classes()["OmniVoiceGenerationConfig"]
+    fields = {n.target.id for n in cfg.body if isinstance(n, ast.AnnAssign)}
+    assert {"postprocess_output", "pad_duration", "fade_duration"} <= fields

@@ -39,6 +39,9 @@ h2 { font-size: 17px; margin: 0; font-weight: 600; }
 .pill.ready { background: #2f7a4f; color: #fff; }
 .pill.loading { background: #a8710b; color: #fff; }
 .pill.error { background: var(--err); color: #fff; }
+.backend { margin-left: 8px; font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 999px;
+  background: rgba(255,255,255,.1); color: inherit; border: 1px solid rgba(255,255,255,.25); }
+.backend option { color: #111; }
 
 main { padding: 24px 28px 80px; max-width: 1500px; margin: 0 auto; }
 .view-head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 20px; }

@@ -79,9 +79,30 @@ async function refreshEngine() {
     else if (s.engine === "ready") { pill.textContent = `โมเดลพร้อม · ${s.device}`; pill.className = "pill ready"; }
     else if (s.engine === "error") { pill.textContent = "โมเดลโหลดไม่สำเร็จ"; pill.title = s.error; pill.className = "pill error"; }
     else { pill.textContent = "กำลังโหลดโมเดล…"; pill.className = "pill loading"; }
+    renderBackend(s);
     if (s.engine !== "ready") setTimeout(refreshEngine, 3000);
   } catch (_) { setTimeout(refreshEngine, 3000); }
 }
+
+function renderBackend(s) {
+  const sel = $("#backend");
+  if (!sel) return;
+  sel.value = s.backend || "torch";
+  const mlx = sel.querySelector('option[value="mlx"]');
+  mlx.disabled = !(s.backends && s.backends.mlx);
+  sel.title = mlx.disabled ? (s.backends?.mlx_hint || "MLX ใช้ไม่ได้") : "ตัวประมวลผลเสียง";
+  sel.disabled = !!s.mock || s.engine === "loading";
+}
+$("#backend").onchange = async e => {
+  const want = e.target.value;
+  try {
+    await api("/api/engine/backend", { json: { backend: want } });
+    toast(want === "mlx" ? "เปลี่ยนเป็น MLX กำลังโหลดโมเดล…" : "เปลี่ยนเป็น PyTorch กำลังโหลดโมเดล…");
+  } catch (err) {
+    toast(err.message, true);
+  }
+  refreshEngine();
+};
 
 // --------------------------------------------------------------- series list
 const dateTH = t => t ? new Date(t * 1000).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" }) : "";

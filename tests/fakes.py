@@ -18,6 +18,9 @@ import numpy as np
 class FakePrompt:
     def __init__(self, ref_text: str) -> None:
         self.ref_text = ref_text
+        # like Core's VoiceClonePrompt: audio tokens [8 codebooks, T frames] + loudness
+        self.ref_audio_tokens = np.arange(8 * 50, dtype=np.int32).reshape(8, 50) % 1024
+        self.ref_rms = 0.05
 
     def save(self, path: str) -> None:
         if FakeModel.fail_save:

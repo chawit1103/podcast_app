@@ -1,0 +1,7 @@
+# MLX backend (Apple Silicon only). Installed by setup_mlx.command into its own
+# virtual environment, podcast_app/.mlx-venv — never into the app's Python.
+# Versions tested on 2026-11-01 (MacBook Air M4, macOS 26.6.2, Python 3.14.3).
+mlx==0.32.4
+mlx-audio==0.6.3
+numpy
+soundfile

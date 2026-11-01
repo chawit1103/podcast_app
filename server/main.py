@@ -51,6 +51,7 @@ PROJECTS_DIR = DATA_DIR / "projects"
 SERIES_DIR = DATA_DIR / "series"
 UNASSIGNED = "_none"  # virtual series for episodes not filed under any story
 DICT_FILE = DATA_DIR / "dictionary.json"
+APP_SETTINGS = DATA_DIR / "app_settings.json"  # app-wide choices, e.g. {"backend": "mlx"}
 for d in (VOICES_DIR, PROJECTS_DIR, SERIES_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
@@ -340,7 +341,7 @@ class Jobs:
                     raise RuntimeError("ยังไม่ได้เลือกเสียง")
                 audio = engine.synthesize(seg["tts_text"], prompt, segment_speed(seg, p["settings"]), p["settings"]["num_step"])
                 sf.write(str(seg_dir / f"{sid}.wav"), audio, SAMPLE_RATE, subtype="PCM_16")
-                result = {"status": "done", "audio_key": render_key(seg, p, voice),
+                result = {"status": "done", "audio_key": render_key(seg, p, voice), "engine": engine.backend,
                           "duration": round(len(audio) / SAMPLE_RATE, 2),
                           "render_seconds": round(time.time() - t0, 2), "error": None}
             except Exception as e:
@@ -370,8 +371,15 @@ from contextlib import asynccontextmanager  # noqa: E402
 
 @asynccontextmanager
 async def _lifespan(_app):
+    saved = (_read_json(APP_SETTINGS, {}) or {}).get("backend")
+    if saved in ("torch", "mlx") and not engine.mock and not os.environ.get("OMNIVOICE_BACKEND"):
+        if saved == "mlx" and not engine.backends()["mlx"]:
+            log.warning("MLX was selected but is not installed; using PyTorch")
+        else:
+            engine.backend = saved
     engine.start_loading()
     yield
+    engine.shutdown()
 
 
 app = FastAPI(title="Thai Podcast TTS", lifespan=_lifespan)
@@ -464,7 +472,29 @@ async def _access_guard(request: Request, call_next):
 @app.get("/api/status")
 def status():
     return {"engine": engine.state, "device": engine.device, "error": engine.error, "mock": engine.mock,
-            "model": engine.model_name, "asr_loaded": engine.asr_loaded}
+            "model": engine.model_name, "asr_loaded": engine.asr_loaded,
+            "backend": engine.backend, "backends": engine.backends()}
+
+
+class BackendBody(BaseModel):
+    backend: str
+
+
+@app.post("/api/engine/backend")
+def engine_backend(body: BackendBody):
+    """Switch between PyTorch (original) and MLX (faster on Apple Silicon)."""
+    if any(st.get("state") in ("queued", "running") for st in jobs.state.values()):
+        raise HTTPException(409, "กำลังสร้างเสียงอยู่ รอให้เสร็จหรือกดหยุดก่อนเปลี่ยนตัวประมวลผล")
+    try:
+        engine.set_backend(body.backend)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(409, str(e))
+    settings = _read_json(APP_SETTINGS, {}) or {}
+    settings["backend"] = engine.backend
+    _write_json(APP_SETTINGS, settings)
+    return status()
 
 
 @app.post("/api/engine/load")

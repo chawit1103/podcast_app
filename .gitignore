@@ -35,5 +35,6 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+.mlx-venv/
 *.egg-info/
 .DS_Store

@@ -1,7 +1,9 @@
 # Exact versions the automated tests passed with (2026-11-01, Linux, Python 3.10.12).
 # Reproduce:  pip install -r requirements-dev.txt -c constraints-tested.txt
-# The Mac app runs Python 3.14.3 with torch 2.9.1, transformers 5.22.1,
-# fastapi 0.135.1, pythainlp 5.4.0, soundfile 0.14.0.
+# Also passed (82 tests + ruff) on the Mac, 2026-11-01: macOS 26.6.2, Apple M4,
+# Python 3.14.3 with torch 2.9.1, transformers 5.22.1, fastapi 0.135.1,
+# starlette 1.10.0, pydantic 2.13.4, uvicorn 0.41.0, numpy 2.4.4, scipy 1.18.1,
+# pythainlp 5.4.0, soundfile 0.14.0, pytest 9.0.3.
 fastapi==0.162.0
 starlette==1.7.0
 pydantic==2.14.2

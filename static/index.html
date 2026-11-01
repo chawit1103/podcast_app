@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>สตูดิโอเสียง Podcast</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◉</span>
+    <div>
+      <div class="brand-name">สตูดิโอเสียง Podcast</div>
+      <div class="brand-sub">อ่านบทยาวด้วยเสียงที่คุณโคลนไว้</div>
+    </div>
+  </div>
+  <nav class="tabs">
+    <button data-view="projects" class="active">เรื่อง & ตอน</button>
+    <button data-view="voices">คลังเสียง</button>
+    <button data-view="dictionary">คำอ่าน</button>
+  </nav>
+  <div id="engine" class="pill">กำลังเชื่อมต่อ…</div>
+</header>
+
+<main>
+  <!-- ============ SERIES LIST ============ -->
+  <section id="view-projects" class="view">
+    <div class="view-head">
+      <div>
+        <h1>เรื่อง</h1>
+        <p class="muted">แต่ละเรื่องมีหลายตอน และ 1 ตอนได้ไฟล์ MP3 1 ไฟล์</p>
+      </div>
+      <button class="btn primary" id="btn-new-series">+ สร้างเรื่องใหม่</button>
+    </div>
+    <div id="series-list" class="cards"></div>
+  </section>
+
+  <!-- ============ SERIES (episodes) ============ -->
+  <section id="view-series" class="view hidden">
+    <div class="crumbs"><a href="#projects">เรื่องทั้งหมด</a> › <span id="sr-crumb"></span></div>
+    <div class="series-head">
+      <div class="series-title-box">
+        <input id="sr-title" class="title-input big" placeholder="ชื่อเรื่อง">
+        <input id="sr-desc" class="desc-input" placeholder="คำอธิบายสั้นๆ (ไม่บังคับ)">
+        <div class="muted small" id="sr-stats"></div>
+      </div>
+      <div class="series-actions">
+        <button class="btn primary" id="sr-add">+ เพิ่มตอน</button>
+        <button class="btn dark" id="sr-zip">Export ทั้งเรื่อง (.zip)</button>
+        <button class="btn ghost" id="sr-delete">ลบเรื่อง</button>
+      </div>
+    </div>
+    <div id="sr-zip-result" class="notice hidden"></div>
+    <div class="series-layout">
+      <div class="panel">
+        <div class="col-head"><h2>ตอนทั้งหมด</h2><span class="muted small">ใช้ ↑ ↓ เพื่อเรียงลำดับ</span></div>
+        <div id="episode-list" class="episode-list"></div>
+      </div>
+      <div class="panel" id="sr-defaults">
+        <h2>ค่าประจำเรื่อง</h2>
+        <p class="muted small">ตอนใหม่ในเรื่องนี้จะใช้เสียงและค่าเหล่านี้อัตโนมัติ (ตอนที่มีอยู่แล้วไม่เปลี่ยน)</p>
+        <label class="field">เสียง <select id="sr-voice"></select></label>
+        <label class="field">แนวเรื่อง <select id="sr-genre"></select></label>
+        <div class="muted small" id="sr-genre-hint"></div>
+        <div class="muted small" id="sr-settings-summary"></div>
+        <p class="muted small">ต้องการค่าละเอียดกว่านี้: ตั้งค่าในตอนใดตอนหนึ่ง แล้วกด “ใช้ค่านี้เป็นค่าประจำเรื่อง” ในหน้าตั้งค่าเสียงของตอนนั้น</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PROJECT EDITOR ============ -->
+  <section id="view-editor" class="view hidden">
+    <div class="editor-bar">
+      <button class="btn ghost" id="btn-back">←</button>
+      <div class="crumb-stack">
+        <a class="muted small" id="p-crumb" href="#projects"></a>
+        <input id="p-title" class="title-input" placeholder="ชื่อตอน">
+      </div>
+      <label class="field inline">เสียง
+        <select id="p-voice"></select>
+      </label>
+      <div class="spacer"></div>
+      <button class="btn" id="btn-play-all">▶ ฟังต่อเนื่อง</button>
+      <button class="btn primary" id="btn-generate">สร้างเสียง</button>
+      <button class="btn danger hidden" id="btn-cancel">หยุด</button>
+      <div class="export-group">
+        <select id="ex-mode" title="รูปแบบไฟล์ที่ได้">
+          <option value="single">รวมเป็นไฟล์เดียว</option>
+          <option value="split">แยกทีละประโยค (.zip)</option>
+        </select>
+        <select id="ex-fmt" title="MP3 ไฟล์เล็ก · WAV คุณภาพเต็ม เหมาะตัดต่อ">
+          <option value="mp3">MP3</option>
+          <option value="wav">WAV</option>
+        </select>
+        <button class="btn dark" id="btn-export">Export</button>
+      </div>
+    </div>
+
+    <div id="progress" class="progress hidden">
+      <div class="progress-track"><div class="progress-fill"></div></div>
+      <div class="progress-text"></div>
+    </div>
+    <div id="export-result" class="notice hidden"></div>
+
+    <div class="editor">
+      <div class="col script-col">
+        <div class="style-row">
+          <label class="field">แนวเรื่อง
+            <select id="s-genre"></select>
+          </label>
+          <label class="field">อารมณ์หลักของตอน
+            <select id="s-mood"></select>
+          </label>
+        </div>
+        <div class="muted small" id="genre-hint"></div>
+        <details class="settings">
+          <summary>⚙ ตั้งค่าเสียง <span class="muted small" id="settings-summary"></span></summary>
+          <div class="grid2">
+            <label class="field">ความเร็วตอนสร้าง <span id="v-speed" class="val"></span>
+              <input type="range" id="s-speed" min="0.7" max="1.25" step="0.05">
+              <span class="muted small" id="speed-hint"></span>
+            </label>
+            <label class="field">ยืดเสียงให้ช้าลง <span id="v-tempo" class="val"></span>
+              <input type="range" id="s-tempo" min="0.7" max="1" step="0.05">
+              <span class="muted small">ทำหลังสร้างเสียง ระดับเสียงไม่เปลี่ยน ไม่ต้องสร้างใหม่</span>
+            </label>
+            <label class="field">คุณภาพ
+              <select id="s-steps">
+                <option value="32">ดีที่สุด (32 ขั้น)</option>
+                <option value="16">เร็วขึ้นราว 2 เท่า (16 ขั้น)</option>
+              </select>
+            </label>
+            <label class="field">ความยาวต่อประโยค <span id="v-chars" class="val"></span>
+              <input type="range" id="s-chars" min="80" max="220" step="10">
+            </label>
+            <label class="field">ความดังรวม
+              <select id="s-lufs">
+                <option value="-16">มาตรฐาน Podcast (−16 LUFS)</option>
+                <option value="-19">เบาลงเล็กน้อย (−19 LUFS)</option>
+                <option value="-14">ดังขึ้น (−14 LUFS)</option>
+              </select>
+            </label>
+          </div>
+          <div class="pause-grid">
+            <span class="muted small">จังหวะหยุด (วินาที)</span>
+            <label>ในประโยค <input type="number" step="0.05" min="0" id="pz-clause"></label>
+            <label>จบประโยค <input type="number" step="0.05" min="0" id="pz-sentence"></label>
+            <label>จบย่อหน้า <input type="number" step="0.1" min="0" id="pz-paragraph"></label>
+            <label>เปลี่ยนช่วง <input type="number" step="0.1" min="0" id="pz-section"></label>
+          </div>
+          <p class="muted small">เปลี่ยนความเร็ว คุณภาพ หรือเสียง แล้วประโยคเดิมจะถูกทำเครื่องหมายว่า "ต้องสร้างใหม่" ส่วนจังหวะหยุดกับความดังมีผลตอน export เท่านั้น ไม่ต้องสร้างเสียงใหม่</p>
+          <div class="row">
+            <button class="btn small" id="btn-save-settings">บันทึกการตั้งค่า</button>
+            <button class="btn ghost small" id="btn-settings-to-series" title="ตอนใหม่ในเรื่องนี้จะใช้เสียงและค่าเดียวกับตอนนี้">ใช้ค่านี้เป็นค่าประจำเรื่อง</button>
+          </div>
+        </details>
+        <div class="col-head">
+          <h2>บท</h2>
+          <span class="muted small" id="script-stats"></span>
+        </div>
+        <div id="tagbar" class="tagbar"></div>
+        <textarea id="p-script" spellcheck="false" placeholder="วางบททั้งตอนที่นี่
+
+• เว้นบรรทัดว่าง 1 บรรทัด = ขึ้นย่อหน้าใหม่ (หยุดนานขึ้น)
+• บรรทัด --- หรือ # ชื่อช่วง = เปลี่ยนช่วง (หยุดนานที่สุด ไม่ถูกอ่าน)
+• ไม่ต้องใส่จุดหรือจุลภาค ระบบตัดประโยคไทยให้เอง
+• ใส่แท็กได้ เช่น [ตื่นเต้น] [กระซิบ] [หัวเราะ] [ช้า] [หยุด 2] [ปกติ]
+  (กดปุ่มแท็กด้านบนเพื่อแทรกตรงตำแหน่งเคอร์เซอร์)"></textarea>
+        <div class="row">
+          <button class="btn primary" id="btn-split">บันทึกและแบ่งประโยค</button>
+          <span class="muted small" id="save-state"></span>
+        </div>
+
+      </div>
+
+      <div class="col seg-col">
+        <div class="col-head">
+          <h2>ประโยค <span id="seg-count" class="muted"></span></h2>
+          <div class="legend">
+            <span class="chip done">เสร็จ</span>
+            <span class="chip pending">รอสร้าง</span>
+            <span class="chip stale">ต้องสร้างใหม่</span>
+            <span class="chip error">ผิดพลาด</span>
+          </div>
+        </div>
+        <div id="outline" class="outline hidden"></div>
+        <div id="segments" class="segments"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VOICES ============ -->
+  <section id="view-voices" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>คลังเสียง</h1>
+        <p class="muted">โคลนเสียงครั้งเดียว แล้วใช้ได้ทุกตอน</p>
+      </div>
+    </div>
+    <div class="voice-layout">
+      <form id="voice-form" class="panel">
+        <h2>เพิ่มเสียงใหม่</h2>
+        <label class="field">ชื่อเสียง
+          <input name="name" required placeholder="เช่น เสียงเล่าเรื่อง (นุ่ม)">
+        </label>
+        <label class="field">คลิปเสียงต้นแบบ
+          <input type="file" name="file" accept="audio/*" required>
+        </label>
+        <label class="field">ข้อความที่พูดในคลิป
+          <textarea name="ref_text" rows="3" placeholder="พิมพ์ให้ตรงทุกคำ (ถ้าเว้นว่าง ระบบจะถอดข้อความให้อัตโนมัติ แต่แม่นน้อยกว่า)"></textarea>
+        </label>
+        <button class="btn primary" type="submit">โคลนเสียง</button>
+        <div class="tips">
+          <strong>เคล็ดลับคลิปที่ดี</strong>
+          <ul>
+            <li>ยาว 5–10 วินาที ห้องเงียบ ไม่มีเสียงสะท้อนหรือดนตรี</li>
+            <li>พูดด้วยน้ำเสียงและความเร็วแบบที่อยากได้ใน podcast</li>
+            <li>ข้อความต้องตรงกับที่พูดทุกคำ</li>
+            <li>ใช้เสียงของตัวเอง หรือเสียงที่เจ้าของอนุญาตแล้ว</li>
+          </ul>
+        </div>
+      </form>
+      <div id="voice-list" class="voice-list"></div>
+    </div>
+  </section>
+
+  <!-- ============ DICTIONARY ============ -->
+  <section id="view-dictionary" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>คำอ่าน</h1>
+        <p class="muted">บอกระบบว่าคำไหนต้องอ่านอย่างไร ใช้กับทุกตอน</p>
+      </div>
+    </div>
+    <div class="dict-layout">
+      <div class="panel">
+        <h2>ทดลองคำอ่าน</h2>
+        <textarea id="dict-test" rows="3" placeholder="พิมพ์ข้อความ เช่น วันที่ 15 พ.ย. พ.ศ. 2569 เวลา 10.30 น. ลด 20%"></textarea>
+        <div class="dict-result" id="dict-result"></div>
+        <div class="row">
+          <select id="dict-voice" title="เสียงที่ใช้ฟัง"></select>
+          <button class="btn primary small" id="btn-dict-listen">▶ ฟังด้วยเสียงนี้</button>
+          <audio id="dict-audio" controls class="hidden"></audio>
+        </div>
+        <p class="muted small">คำที่เป็นคำไทยล้วน (เช่น เขา) จะถูกแทนเฉพาะเมื่อเป็นคำเดี่ยว ไม่แทนในคำอื่น เช่น ภูเขา · ลองสะกดได้หลายแบบ เช่น เขา → เค้า แล้วกดฟังเทียบก่อนบันทึก</p>
+        <p class="muted small">ระบบแปลงตัวเลข เลขไทย วันที่ เวลา เปอร์เซ็นต์ ไม้ยมก (ๆ) และคำย่อที่พบบ่อยให้เอง พจนานุกรมนี้มีไว้สำหรับคำที่ยังอ่านผิด เช่น ชื่อเฉพาะ ศัพท์โหราศาสตร์ หรือคำภาษาอังกฤษ</p>
+      </div>
+      <div class="panel">
+        <div class="col-head">
+          <h2>พจนานุกรมของฉัน</h2>
+          <button class="btn small" id="btn-dict-add">+ เพิ่มคำ</button>
+        </div>
+        <table class="dict-table">
+          <thead><tr><th>เขียนว่า</th><th>ให้อ่านว่า</th><th></th></tr></thead>
+          <tbody id="dict-rows"></tbody>
+        </table>
+        <button class="btn primary" id="btn-dict-save">บันทึกพจนานุกรม</button>
+        <details class="defaults">
+          <summary>คำที่ระบบรู้จักอยู่แล้ว</summary>
+          <div id="dict-defaults"></div>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<audio id="player"></audio>
+<script src="/static/app.js"></script>
+</body>
+</html>

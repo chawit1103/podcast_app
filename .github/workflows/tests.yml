@@ -1,0 +1,39 @@
+# podcast_app CI: CPU only, PODCAST_TTS_MOCK=1 — no model download, GPU or secrets.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: podcast_app
+      - name: Read pinned OmniVoice Core commit
+        id: core
+        run: echo "sha=$(tr -d '[:space:]' < podcast_app/OMNIVOICE_CORE_COMMIT)" >> "$GITHUB_OUTPUT"
+      # Core source only (for the contract test); torch is not installed
+      - uses: actions/checkout@v4
+        with:
+          repository: k2-fsa/OmniVoice
+          ref: ${{ steps.core.outputs.sha }}
+          path: core
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: sudo apt-get update && sudo apt-get install -y libsndfile1
+      - run: pip install -r podcast_app/requirements-dev.txt
+      - name: Tests + lint
+        env:
+          OMNIVOICE_CORE_DIR: ${{ github.workspace }}/core
+        run: bash podcast_app/run_tests.sh

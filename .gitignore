@@ -1,0 +1,39 @@
+# --- user data: voices, scripts, generated audio (never commit) ---
+data/
+*.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
+*.zip
+# voice prompts are biometric data
+*.pt
+
+# --- models / weights ---
+*.safetensors
+*.bin
+*.onnx
+*.gguf
+
+# --- secrets & local config ---
+.env
+.env.*
+*.pem
+*.key
+secrets*
+local_settings*
+
+# --- local working folders ---
+_validation/
+_backup_*/
+_to_delete/
+
+# --- Python / tools ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+.DS_Store

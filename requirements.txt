@@ -1,0 +1,13 @@
+# podcast_app runtime dependencies. OmniVoice Core (torch, transformers, ...) is
+# installed separately from the parent folder: pip install -e ..  (see README)
+# Ranges = versions known to work; exact tested set in constraints-tested.txt.
+fastapi>=0.110,<1
+uvicorn>=0.27,<1
+python-multipart>=0.0.9,<1
+pythainlp>=5.0,<6
+pyloudnorm>=0.1,<0.3
+lameenc>=1.4,<2
+soundfile>=0.12,<1
+scipy>=1.10,<2
+audiotsm>=0.1.2,<0.2
+python-crfsuite>=0.9.9,<0.10

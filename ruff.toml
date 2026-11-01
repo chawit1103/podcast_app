@@ -1,0 +1,4 @@
+# Same lint rules as the OmniVoice Core repository (its pyproject.toml), so the
+# app checks identically inside ~/OmniVoice and as a standalone repository.
+[lint]
+ignore = ["F401", "E402", "F403", "F841", "E741"]

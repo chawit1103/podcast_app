@@ -273,3 +273,29 @@ def test_voice_tag_reads_with_another_voice_and_its_moods(app_env, monkeypatch):
     client.put(f"/api/projects/{p['id']}", json={"script": script2})
     states = [s["state"] for s in client.get(f"/api/projects/{p['id']}").json()["segments"]]
     assert states == ["done", "pending", "done"]
+
+
+def test_voice_menu_overrides_the_script_voice(app_env):
+    client, _, _ = app_env
+    wav = ("clip.wav", _wav_bytes(), "audio/wav")
+    narrator = client.post("/api/voices", data={"name": "ผู้เล่าเมนู", "ref_text": "ข้อความ"}, files={"file": wav}).json()
+    mom = client.post("/api/voices", data={"name": "แม่เมนู 46", "ref_text": "ข้อความ"}, files={"file": wav}).json()
+    script = "ผู้เล่าพูด\n\n[เสียง แม่เมนู][เศร้า] ไปเถิดลูก"
+    p = client.post("/api/projects", json={"title": "เมนูเสียง", "voice_id": narrator["id"], "script": script}).json()
+    first, second = p["segments"]
+    url = f"/api/projects/{p['id']}/segments"
+
+    seg = client.patch(f"{url}/{first['id']}", json={"voice": mom["id"]}).json()  # narrator line -> mom
+    assert seg["voice_id_used"] == mom["id"] and seg["voice_used"] == "แม่เมนู 46" and seg["voice_override"] == mom["id"]
+    seg = client.patch(f"{url}/{second['id']}", json={"voice": ""}).json()  # tagged line -> episode voice
+    assert seg["voice_id_used"] == narrator["id"] and seg["voice_used"] is None
+    assert seg["mood_warning"]  # the narrator has no "เศร้า" clip: told, main clip used
+    assert client.patch(f"{url}/{second['id']}", json={"voice": "nope"}).status_code == 404
+
+    # the choice survives re-splitting the script
+    client.put(f"/api/projects/{p['id']}", json={"script": script + "\n\nย่อหน้าใหม่"})
+    segs = client.get(f"/api/projects/{p['id']}").json()["segments"]
+    assert [s["voice_id_used"] for s in segs] == [mom["id"], narrator["id"], narrator["id"]]
+
+    seg = client.patch(f"{url}/{second['id']}", json={"voice": "__script__"}).json()  # back to the tag
+    assert seg["voice_override"] is None and seg["voice_id_used"] == mom["id"]

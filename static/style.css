@@ -222,5 +222,7 @@ input[type=range] { padding: 0; accent-color: var(--accent); }
   .topbar { flex-wrap: wrap; }
 }
 
-.voice-chip { background: #eef3f8; border-color: #c9d8e6; }
 .tagbtn.voice { border-style: dashed; }
+.voice-select { display: none; font-size: 12px; padding: 2px 6px; border-radius: 999px; border: 1px solid #c9d8e6; background: #eef3f8; color: var(--muted); max-width: 260px; }
+.voice-select.active, .seg.focused .voice-select { display: inline-block; }
+.voice-select.override { border-color: #7fa3c4; color: inherit; }

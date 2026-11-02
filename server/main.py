@@ -194,7 +194,16 @@ def _voice_index() -> Dict[str, dict]:
 
 
 def segment_voice(seg: dict, project_voice: Optional[dict]):
-    """-> (voice, warning). A [เสียง ...] tag picks a voice from the library."""
+    """-> (voice, warning). A [เสียง ...] tag picks a voice from the library;
+    the per-sentence menu (voice_override: voice id, "" = episode voice) wins."""
+    override = seg.get("voice_override")
+    if override is not None:
+        if not override:
+            return project_voice, None
+        v = _voice_or_none(override)
+        if v:
+            return v, None
+        return project_voice, "เสียงที่เลือกไว้ถูกลบจากคลังเสียงแล้ว จึงใช้เสียงหลักของตอนแทน"
     name = (seg.get("voice") or "").strip()
     if not name:
         return project_voice, None
@@ -241,7 +250,7 @@ def render_key(seg: dict, p: dict, voice: Optional[dict] = None) -> str:
 def _legacy_key(seg: dict, p: dict, voice: Optional[dict]) -> Optional[str]:
     """Audio made by the first app version (no moods) stays valid if nothing changed."""
     _, mood, _ = resolve_prompt(voice, seg, p["settings"])
-    if mood or seg.get("voice") or float(seg.get("speed") or 1.0) != 1.0:
+    if mood or seg.get("voice") or seg.get("voice_override") or float(seg.get("speed") or 1.0) != 1.0:
         return None
     s = p["settings"]
     raw = f'{seg["tts_text"]}|{p.get("voice_id")}|{s["speed"]}|{s["num_step"]}'
@@ -254,7 +263,9 @@ def segment_view(seg: dict, p: dict, voice: Optional[dict] = None) -> dict:
     _, mood_used, warning = resolve_prompt(seg_voice, seg, p["settings"])
     out["mood_used"] = mood_used
     out["mood_warning"] = warning
-    out["voice_used"] = seg_voice["name"] if seg.get("voice") and seg_voice and not voice_warning else None
+    override = seg.get("voice_override")
+    custom = bool(override) if override is not None else bool(seg.get("voice"))
+    out["voice_used"] = seg_voice["name"] if custom and seg_voice and not voice_warning else None
     out["voice_id_used"] = seg_voice["id"] if seg_voice else None
     out["voice_warning"] = voice_warning
     skipped = ignored_tags(seg["text"])
@@ -400,7 +411,7 @@ class Jobs:
                 p = load_project(pid)
                 for s in p["segments"]:
                     if s["id"] == sid:
-                        if (s["tts_text"], s.get("mood"), s.get("speed"), s.get("voice")) == (seg["tts_text"], seg.get("mood"), seg.get("speed"), seg.get("voice")):
+                        if (s["tts_text"], s.get("mood"), s.get("speed"), s.get("voice"), s.get("voice_override")) == (seg["tts_text"], seg.get("mood"), seg.get("speed"), seg.get("voice"), seg.get("voice_override")):
                             s.update(result)
                         break
                 save_project(p)
@@ -1123,6 +1134,7 @@ class SegmentUpdate(BaseModel):
     text: Optional[str] = None
     pause: Optional[str] = None
     mood: Optional[str] = None  # "__script__" = follow the script tags, "" = project default
+    voice: Optional[str] = None  # "__script__" = follow [เสียง ...] tags, "" = episode voice, else a voice id
 
 
 @app.patch("/api/projects/{pid}/segments/{sid}")
@@ -1144,6 +1156,11 @@ def update_segment(pid: str, sid: str, body: SegmentUpdate):
             seg["pause"] = body.pause
         if body.mood is not None:
             seg["mood_override"] = None if body.mood == "__script__" else body.mood.strip()
+        if body.voice is not None:
+            v = body.voice.strip()
+            if v and v != "__script__":
+                load_voice(v)  # 404 if it does not exist
+            seg["voice_override"] = None if v == "__script__" else v
         save_project(p)
     return segment_view(seg, p, _voice_or_none(p.get("voice_id")))
 

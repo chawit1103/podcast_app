@@ -426,7 +426,7 @@ function renderProject() {
         <div>
           <div class="seg-text" title="ดับเบิลคลิกเพื่อแก้ไข">${esc(s.text)}</div>
           ${showTts ? `<div class="seg-tts">อ่านว่า: ${esc(s.tts_text)}</div>` : ""}
-          <div class="seg-meta">${s.voice_used ? `<span class="meta-chip voice-chip" title="อ่านด้วยเสียงนี้ (จากแท็ก [เสียง ...] ในบท)">🎙 ${esc(s.voice_used)}</span>` : ""}${moodSelect(s)}${s.speed && s.speed !== 1 ? `<span class="meta-chip">ความเร็ว ×${s.speed}</span>` : ""}${s.extra_pause ? `<span class="meta-chip">หยุดเพิ่ม ${s.extra_pause} วิ</span>` : ""}</div>
+          <div class="seg-meta">${voiceSelect(s)}${moodSelect(s)}${s.speed && s.speed !== 1 ? `<span class="meta-chip">ความเร็ว ×${s.speed}</span>` : ""}${s.extra_pause ? `<span class="meta-chip">หยุดเพิ่ม ${s.extra_pause} วิ</span>` : ""}</div>
           ${s.voice_warning ? `<div class="seg-warn">⚠ ${esc(s.voice_warning)}</div>` : ""}
           ${s.mood_warning ? `<div class="seg-warn">⚠ ${esc(s.mood_warning)}</div>` : ""}
           ${s.tag_warning ? `<div class="seg-warn">⚠ ${esc(s.tag_warning)}</div>` : ""}
@@ -457,6 +457,17 @@ function renderProject() {
   renderProgress();
 }
 
+// voice of one sentence: follow the script's [เสียง ...] tag, or pick any voice
+function voiceSelect(s) {
+  const main = projectVoice();
+  const scriptLabel = s.voice ? `🎙 [เสียง ${s.voice}] จากบท` : `🎙 เสียงหลัก${main ? " (" + main.name + ")" : ""}`;
+  const opts = [["__script__", scriptLabel]];
+  if (s.voice) opts.push(["", `🎙 เสียงหลัก${main ? " (" + main.name + ")" : ""}`]);
+  for (const v of state.voices) if (v.id !== main?.id) opts.push([v.id, "🎙 " + v.name]);
+  const override = s.voice_override === null || s.voice_override === undefined ? "__script__" : s.voice_override;
+  const custom = !!(s.voice || override !== "__script__");
+  return `<select class="voice-select ${custom ? "active" : ""} ${override !== "__script__" ? "override" : ""}" title="เสียงที่ใช้อ่านประโยคนี้">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === override ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+}
 function moodSelect(s) {
   const moods = voiceMoods(segVoice(s));
   const def = state.project.settings.default_mood;
@@ -467,6 +478,16 @@ function moodSelect(s) {
   return `<select class="mood-select ${cur !== "__script__" ? "override" : ""}" title="อารมณ์ของประโยคนี้">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 }
 $("#segments").addEventListener("change", async e => {
+  const vsel = e.target.closest(".voice-select");
+  if (vsel) {
+    const id = vsel.closest(".seg").dataset.id;
+    try {
+      await api(`/api/projects/${state.project.id}/segments/${id}`, { method: "PATCH", json: { voice: vsel.value } });
+      await reloadProject();
+      toast("เปลี่ยนเสียงแล้ว กด ↻ หรือ สร้างเสียงที่เหลือ เพื่อสร้างเสียงใหม่");
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   const sel = e.target.closest(".mood-select");
   if (!sel) return;
   const id = sel.closest(".seg").dataset.id;

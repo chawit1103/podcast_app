@@ -197,3 +197,30 @@ def test_voice_tags_pick_a_voice_per_paragraph():
         ("ตาพูดบ้าง", "V10", None, 1.0),
         ("ย่อหน้าใหม่", None, None, 1.0),  # a new paragraph goes back to the episode's voice
     ]
+
+
+def test_mai_yamok_repeats_only_the_word_before_it():
+    import pytest
+
+    pytest.importorskip("pythainlp")
+    cases = {
+        "ค่อยๆ พูด": "ค่อยค่อย พูด",
+        "ค่อย ๆ พูด": "ค่อยค่อย พูด",
+        # dictionary phrases that contain ๆ used to be repeated as a whole
+        "ไปๆ มาๆ ก็เลยเลิกกัน": "ไปไป มามา ก็เลยเลิกกัน",
+        "ไปๆมาๆก็เลิกกัน": "ไปไปมามาก็เลิกกัน",
+        "นานๆ ครั้ง": "นานนาน ครั้ง",
+        "กลางวันแสกๆ": "กลางวันแสกแสก",
+        "กล่าวลอยๆ": "กล่าวลอยลอย",
+        "ก้มๆเงยๆ": "ก้มก้มเงยเงย",
+        # a long compound before ๆ: only its last part
+        "คนเก่าคนแก่ๆ": "คนเก่าคนแก่คนแก่",
+        # short dictionary words stay whole
+        "เขานั่งรอทุกวันๆ": "เขานั่งรอทุกวันทุกวัน",
+        "ผู้ใหญ่ๆ": "ผู้ใหญ่ผู้ใหญ่",
+        "ฝนตกปรอยๆในวังเงียบ": "ฝนตกปรอยปรอยในวังเงียบ",
+        "[หัวเราะ] ดีๆ ครับ": "[laughter] ดีดี ครับ",
+        "ๆ เริ่มต้น": "เริ่มต้น",
+    }
+    for text, spoken in cases.items():
+        assert normalize_for_tts(text) == spoken, text

@@ -101,28 +101,58 @@ _RANGE_RE = re.compile(r"(\d[\d,]*)\s*-\s*(\d[\d,]*)")
 _NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 
 
+_YAMOK_SPLIT = re.compile(r"(\s*ๆ)")
+_LAST_RUN = re.compile(r"[^\sๆ]+$")
+_YAMOK_MAX_WORD = 8  # longer "words" before ๆ are compounds: repeat only their last part
+
+
+def _split_without(word: str) -> List[str]:
+    """Cut a long dictionary compound (e.g. คนเก่าคนแก่) into smaller words."""
+    try:
+        from pythainlp.corpus import thai_words
+        from pythainlp.util import Trie
+    except ImportError:  # pragma: no cover
+        return [word]
+    trie = _TRIE_CACHE.get(("yamok", word))
+    if trie is None:
+        trie = _TRIE_CACHE[("yamok", word)] = Trie([w for w in thai_words() if w != word])
+    return [w for w in _thai_word_tokenize(word, engine="newmm", custom_dict=trie) if w.strip()] or [word]
+
+
+def _word_before_yamok(run: str) -> str:
+    if _thai_word_tokenize is None:
+        return run
+    words = [w for w in _thai_word_tokenize(run, engine="newmm") if w.strip()]
+    word = words[-1] if words else run
+    for _ in range(3):
+        if len(word) <= _YAMOK_MAX_WORD:
+            break
+        parts = _split_without(word)
+        if len(parts) < 2:
+            break
+        word = parts[-1]
+    return word
+
+
 def _expand_mai_yamok(text: str) -> str:
-    """ดีๆ -> ดีดี (repeat the word before ๆ)."""
+    """ดีๆ -> ดีดี: repeat only the word right before each ๆ.
+
+    The text before ๆ is cut into words without the ๆ, so dictionary
+    phrases that contain ๆ ("ไปๆ มาๆ", "นานๆ ครั้ง", "กลางวันแสกๆ") are never
+    repeated as a whole: ไปๆ มาๆ -> ไปไป มามา, นานๆ ครั้ง -> นานนาน ครั้ง.
+    """
     if "ๆ" not in text:
         return text
-    if _thai_word_tokenize is None:
-        return re.sub(r"(\S)\s*ๆ", r"\1\1", text)
-    tokens = _thai_word_tokenize(text, engine="newmm", keep_whitespace=True)
-    out: List[str] = []
-    last_word = ""
-    for tok in tokens:
-        if tok.strip() == "ๆ":
-            out.append(last_word)
+    out, boundary = "", 0  # boundary: end of the last expansion (never re-cut it)
+    for piece in _YAMOK_SPLIT.split(text):
+        if piece.strip() != "ๆ":
+            out += piece
             continue
-        if "ๆ" in tok:  # token like "ดีๆ"
-            word = tok.replace("ๆ", "").strip()
-            out.append(word + word)
-            last_word = word
-            continue
-        out.append(tok)
-        if tok.strip():
-            last_word = tok.strip()
-    return "".join(out)
+        m = _LAST_RUN.search(out[boundary:])
+        if m:  # ๆ with nothing before it is dropped
+            out += _word_before_yamok(m.group(0))
+        boundary = len(out)
+    return out
 
 
 # ---------------------------------------------------------------------------

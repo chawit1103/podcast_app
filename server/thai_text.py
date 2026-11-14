@@ -60,6 +60,11 @@ DEFAULT_DICTIONARY: Dict[str, str] = {
     "%": " เปอร์เซ็นต์",
     "฿": " บาท",
     "&": " และ ",
+    # OmniVoice already reads จู่ as the doubled word จู่ๆ; spelling it out as
+    # จู่จู่ makes it say "จู่จู่ จู่จู่" (checked with ASR, 8 of 8 takes)
+    "จู่ๆ": "จู่",
+    "จู่ ๆ": "จู่",
+    "จู่จู่": "จู่",
 }
 
 
@@ -104,6 +109,16 @@ _NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 _YAMOK_SPLIT = re.compile(r"(\s*ๆ)")
 _LAST_RUN = re.compile(r"[^\sๆ]+$")
 _YAMOK_MAX_WORD = 8  # longer "words" before ๆ are compounds: repeat only their last part
+# Short compounds whose last word is an intensifier that Thai doubles on its
+# own: ตัวจริงๆ -> ตัวจริงจริง (not ตัวจริงตัวจริง), อยู่ดีๆ -> อยู่ดีดี,
+# เด็กเล็กๆ -> เด็กเล็กเล็ก, รุ่นใหม่ๆ -> รุ่นใหม่ใหม่. ใหญ่/ก่อน are left out on
+# purpose (ผู้ใหญ่ๆ, ปีก่อนๆ repeat as a whole).
+_YAMOK_INTENSIFIERS = frozenset(
+    "จริง ดี เล็ก ใหม่ น้อย สนิท เร็ว ช้า ง่าย สวย แรง เบา ใกล้ ไกล สด ร้อน เย็น หน่อย นิด เก่ง หนัก ยาว สั้น แปลก "
+    # adjectives after a noun: บ้านเก่าๆ -> บ้านเก่าเก่า (found by the Whisper check, 2026-11-13)
+    "เก่า สูง ต่ำ กว้าง แคบ หนา บาง อ้วน ผอม ดำ ขาว แดง เขียว เหลือง สะอาด เงียบ ดัง หวาน เปรี้ยว เค็ม เผ็ด ใส มืด สว่าง "
+    "อุ่น ชัด เต็ม โล่ง แน่น หลวม ตรง เบี้ยว".split())
+_YAMOK_WHOLE = frozenset({"พอดี"})  # พอดีๆ -> พอดีพอดี
 
 
 def _split_without(word: str) -> List[str]:
@@ -131,6 +146,11 @@ def _word_before_yamok(run: str) -> str:
         if len(parts) < 2:
             break
         word = parts[-1]
+    if word not in _YAMOK_WHOLE and word not in _YAMOK_INTENSIFIERS and any(
+            word.endswith(w) for w in _YAMOK_INTENSIFIERS):
+        parts = _split_without(word)
+        if len(parts) >= 2 and parts[-1] in _YAMOK_INTENSIFIERS:
+            word = parts[-1]
     return word
 
 
@@ -159,79 +179,154 @@ def _expand_mai_yamok(text: str) -> str:
 # Tags
 # ---------------------------------------------------------------------------
 #
-#   inline sound   [หัวเราะ] [ถอนหายใจ] ... or OmniVoice's own [laughter] ...
-#                  -> passed to the model inside the sentence
-#   mood           [ตื่นเต้น] [จริงจัง] ... -> switch reference clip until the
-#                  end of the paragraph (or the next mood tag / [ปกติ])
-#   speed          [ช้า] [เร็ว] ...      -> speed for the rest of the paragraph
-#   pause          [หยุด] [หยุด 2]       -> extra silence at that point
-#   reset          [ปกติ]                -> back to the default mood and speed
-#   voice          [เสียง V05]           -> read with another voice from the
+# Tags follow ElevenLabs Eleven v4 names where OmniVoice can do the same thing
+# (see tag_catalog.py, which also feeds the tag buttons and the guide tab).
+# The older Thai tags still work as aliases.
+#
+#   inline sound   [laughs] [sighs] [gasps] ... ([หัวเราะ] ...) or OmniVoice's
+#                  own [laughter] ... -> passed to the model inside the sentence
+#   mood           [excited] [sad] [whispers] ... ([ดีใจ] ...) -> switch
+#                  reference clip until the end of the paragraph (or the next
+#                  mood tag / [normal]); [happy] uses a clip named "happy" or
+#                  "ดีใจ", whichever the voice has
+#   speed          [slowly] [rushed] ... ([ช้า] [เร็ว]) -> rest of the paragraph
+#   pause          [pause] [long pause] [pause 3] ([หยุด 2]) -> extra silence
+#   reset          [normal] ([ปกติ])      -> back to the default mood and speed
+#   voice          [voice V05] ([เสียง V05]) -> read with another voice from the
 #                  library until the end of the paragraph (or the next voice
 #                  tag); the mood goes back to that voice's main clip
-#                  [เสียงหลัก]           -> back to the episode's voice
+#                  [narrator] ([เสียงหลัก]) -> back to the episode's voice
+#   stretch        [drawn out บรื้น 2 shaky] ([ลาก บรื้น 2 สั่น]) or
+#                  [drawn out] บรื้น -> a drawn-out sound word (see stretch.py)
+#   sound effect   [door creaking] [thunder] ... a name from the sound-effect
+#                  library (sfx.py) -> the clip is inserted at that point
+#   combined       [sad, slowly] [voice V05, angry] -> each part as above
+#   v4-only        [footsteps] [British accent] ... -> skipped with a warning
+#                  (unless the sound-effect library has a clip by that name)
+
+from tag_catalog import (  # noqa: E402  (server/ is on sys.path)
+    MOOD_TAGS,
+    PAUSE_NAMES,
+    RESET_NAMES,
+    SOUND_EFFECT_WORDS,
+    SOUND_TAGS,
+    SPEED_NAMES,
+    VOICE_RESET_NAMES,
+    _norm,
+)
 
 NONVERBAL_TAGS = {
     "laughter", "sigh", "confirmation-en", "question-en", "question-ah", "question-oh",
     "question-ei", "question-yi", "surprise-ah", "surprise-oh", "surprise-wa",
     "surprise-yo", "dissatisfaction-hnn",
 }
-# Thai names for OmniVoice's sounds. Edit freely after testing which sound good.
-NONVERBAL_ALIASES: Dict[str, str] = {
-    "หัวเราะ": "laughter",
-    "ถอนหายใจ": "sigh",
-    "อืม": "confirmation-en",
-    "อ๋อ": "confirmation-en",
-    "หืม": "question-en",
-    "เอ๊ะ": "question-ei",
-    "สงสัย": "question-ei",
-    "อ๊ะ": "surprise-ah",
-    "ตกใจ": "surprise-oh",
-    "โอ้": "surprise-oh",
-    "ว้าว": "surprise-wa",
-    "ไม่พอใจ": "dissatisfaction-hnn",
-    "ฮึ่ม": "dissatisfaction-hnn",
-}
-SPEED_TAGS: Dict[str, float] = {"ช้ามาก": 0.78, "ช้า": 0.88, "เร็ว": 1.12, "เร็วมาก": 1.25}
-RESET_TAGS = {"ปกติ"}
-VOICE_RESET_TAGS = {"เสียงหลัก", "เสียง หลัก", "เสียงผู้เล่า", "เสียง ผู้เล่า"}
-_VOICE_TAG = re.compile(r"^เสียง\s*[:：]?\s+(\S.*)$|^เสียง\s*[:：]\s*(\S.*)$")
+# Every name (English and Thai) for OmniVoice's sounds
+NONVERBAL_ALIASES: Dict[str, str] = dict(SOUND_TAGS)
+SPEED_TAGS: Dict[str, float] = dict(SPEED_NAMES)
+RESET_TAGS = set(RESET_NAMES)
+VOICE_RESET_TAGS = set(VOICE_RESET_NAMES)
+_VOICE_TAG = re.compile(r"^(?:เสียง|voice)\s*[:：]?\s+(\S.*)$|^(?:เสียง|voice)\s*[:：]\s*(\S.*)$", re.IGNORECASE)
 SUGGESTED_MOODS = ["ผ่อนคลาย", "ตื่นเต้น", "จริงจัง", "อบอุ่น", "กระซิบ", "เศร้า", "ลึกลับ", "สนุก"]
 
-TAG_RE = re.compile(r"\[([^\[\]\n]{1,40})\]")
-_PAUSE_TAG = re.compile(r"^(?:หยุด|เว้นจังหวะ|เว้น|เงียบ|pause)\s*([\d.]+)?\s*(?:วินาที|วิ|s)?$")
-_MOOD_NAME = re.compile(r"^[\u0E00-\u0E7Fa-zA-Z]+(?: [\u0E00-\u0E7Fa-zA-Z]+)?$")  # one or two words
+TAG_RE = re.compile(r"\[([^\[\]\n]{1,80})\]")
+
+import stretch as _stretch_mod  # noqa: E402  (server/ is on sys.path)
+_PAUSE_TAG = re.compile(
+    r"^(?:หยุด|เว้นจังหวะ|เว้น|เงียบ|pause|long pause|short pause)\s*([\d.]+)?\s*"
+    r"(?:วินาที|วิ|s|sec|secs|seconds?)?$", re.IGNORECASE)
+_MOOD_NAME = re.compile(r"^[฀-๿a-zA-Z]+(?: [฀-๿a-zA-Z]+)?$")  # one or two words
 _CMU = re.compile(r"^[A-Z][A-Z0-9 ]*$")  # English pronunciation, e.g. [B EY1 S]
+_SILENCE_WORDS = ("เงียบ", "เว้น", "หยุด")
+INLINE_KINDS = ("sound", "raw", "ignore", "stretch", "stretch_next")
+
+# Sound-effect library names -> clip id, kept up to date by main.py (set_sfx_names)
+SFX_NAMES: Dict[str, str] = {}
 
 
-def classify_tag(content: str):
-    """Return (kind, value) for the text inside [ ]."""
-    c = content.strip()
-    low = c.lower()
+def set_sfx_names(mapping: Dict[str, str]) -> None:
+    SFX_NAMES.clear()
+    SFX_NAMES.update({_norm(k): v for k, v in mapping.items()})
+
+
+def sfx_name_problem(name: str) -> Optional[str]:
+    """Why a sound-effect name can't be used (it is another tag), else None."""
+    n = _norm(name)
+    if not n or "," in n or "[" in n or "]" in n:
+        return "ชื่อต้องไม่ว่าง และห้ามมี , [ ]"
+    kind, _ = _classify_one(n, use_sfx=False)
+    if kind == "ignore" or (kind == "mood" and n not in MOOD_TAGS) or _sound_value(n):
+        return None  # a reaction name ([sighs], [หัวเราะ] ...) = use this clip for that sound
+    return f"“{name}” ซ้ำกับแท็กที่แอปใช้อยู่แล้ว ({kind}) ลองตั้งชื่ออื่น เช่น เติมคำว่า sound หรือ effect"
+
+
+# OmniVoice's own [sigh] token is mostly ignored by the model (reported for
+# Thai voices), so a sigh is read as a drawn-out falling "เฮ้อ" in the
+# narrator's own voice instead.
+SIGH_WORD = ("เฮ้อ", 1.0, "fall")
+
+
+def _sound_value(low: str) -> Optional[str]:
     if low in NONVERBAL_TAGS:
-        return "sound", low
-    if c in NONVERBAL_ALIASES:
-        return "sound", NONVERBAL_ALIASES[c]
-    if c in SPEED_TAGS:
-        return "speed", SPEED_TAGS[c]
-    if c in RESET_TAGS:
+        return low
+    return SOUND_TAGS.get(low)
+
+
+def _sfx_for_sound(value: str) -> Optional[str]:
+    """A sound-effect clip named after a reaction tag ([sighs], [ถอนหายใจ], ...)
+    replaces the model's version of that sound."""
+    for name, sid in SFX_NAMES.items():
+        if _sound_value(name) == value:
+            return sid
+    return None
+
+
+def _classify_one(content: str, use_sfx: bool = True):
+    c = " ".join(content.strip().split())
+    low = _norm(c)
+    sound = _sound_value(low)
+    if sound:
+        sid = _sfx_for_sound(sound) if use_sfx else None
+        if sid:
+            return "sfx", sid
+        if sound == "sigh":
+            return "stretch", SIGH_WORD
+        return "sound", sound
+    if low in SPEED_NAMES:
+        return "speed", SPEED_NAMES[low]
+    if low in RESET_NAMES:
         return "reset", None
-    if c in VOICE_RESET_TAGS:
+    if low in VOICE_RESET_NAMES:
         return "voice", ""
     v = _VOICE_TAG.match(c)
-    if v and not any(w in c for w in ("เงียบ", "เว้น", "หยุด")):
+    if v and not any(w in c for w in _SILENCE_WORDS):
         return "voice", (v.group(1) or v.group(2)).strip()
+    if low in PAUSE_NAMES:
+        return "pause", PAUSE_NAMES[low]
     m = _PAUSE_TAG.match(c)
     if m:
         try:
-            return "pause", min(float(m.group(1) or 1.0), 10.0)
+            named = PAUSE_NAMES.get(re.sub(r"\s*[\d.].*$", "", low), 1.0)
+            return "pause", min(float(m.group(1)) if m.group(1) else named, 10.0)
         except ValueError:
             return "pause", 1.0
     if _CMU.match(c):
         return "raw", c  # passed to the model as is
-    silence = any(w in c for w in ("เงียบ", "เว้น", "หยุด"))
+    st = _stretch_mod.parse_tag(c)
+    if st:
+        return "stretch", st
+    bare = _stretch_mod.parse_bare(c)
+    if bare:
+        return "stretch_next", bare
+    if use_sfx and low in SFX_NAMES:
+        return "sfx", SFX_NAMES[low]
+    if low in MOOD_TAGS:
+        return "mood", low
+    # Eleven v4 tags OmniVoice can't perform (sound effects, accents, characters)
+    if c.isascii() and ("accent" in low or low.endswith(" voice") or set(low.split()) & SOUND_EFFECT_WORDS):
+        return "ignore", c
+    silence = any(w in c for w in _SILENCE_WORDS)
     if _MOOD_NAME.match(c) and len(c) <= 20 and not silence:
-        return "mood", c
+        return "mood", low if c.isascii() else c
     # A stage direction the app can't act on, e.g. [เสียงเงียบ ลมหายใจ แล้วพูดช้าๆ].
     # Never sent to the model (it would be read aloud). One that asks for
     # silence becomes a pause.
@@ -240,22 +335,67 @@ def classify_tag(content: str):
     return "ignore", c
 
 
+def classify_parts(content: str):
+    """[sad, slowly] -> [("mood", "sad"), ("speed", 0.88)]. One part for a plain tag."""
+    if "," in content or "，" in content:
+        parts = [_classify_one(p) for p in re.split(r"[,，]", content) if p.strip()]
+        if not parts or all(k == "ignore" for k, _ in parts):
+            return [("ignore", content.strip())]
+        return parts
+    return [_classify_one(content)]
+
+
+def classify_tag(content: str):
+    """Return (kind, value) for the text inside [ ]; ("multi", parts) for [a, b]."""
+    parts = classify_parts(content)
+    return parts[0] if len(parts) == 1 else ("multi", parts)
+
+
+_STYLE_NAME = {"vib": "shaky", "rise": "rising", "fall": "falling", "": ""}
+_NEXT_WORD = re.compile(r"\s*([฀-๿a-zA-Z]+)")
+
+
+def _attach_drawn_out(text: str) -> str:
+    """[drawn out 2] บรื้น -> [drawn out บรื้น 2] (the Eleven v4 way of writing it)."""
+    if "[" not in text:
+        return text
+    out, last = "", 0
+    for m in TAG_RE.finditer(text):
+        if m.start() < last:
+            continue
+        kind, val = _classify_one(m.group(1))
+        if kind != "stretch_next":
+            continue
+        w = _NEXT_WORD.match(text, m.end())
+        out += text[last:m.start()]
+        if w:
+            secs, style = val
+            out += f"[drawn out {w.group(1)} {secs:g} {_STYLE_NAME.get(style, '')}]".replace(" ]", "]")
+            last = w.end()
+        else:
+            last = m.end()  # nothing to hold: drop the tag
+    return out + text[last:]
+
+
 def _protect_tags(text: str):
-    """Split into [(is_tag, piece)], converting Thai sound names to model tags.
+    """Split into [(is_tag, piece)], converting sound names to model tags.
 
     Mood/speed/pause tags left inside a sentence are dropped here (they are
     handled by the splitter).
     """
+    text = _attach_drawn_out(text)
     out = []
     last = 0
     for m in TAG_RE.finditer(text):
         if m.start() > last:
             out.append((False, text[last:m.start()]))
-        kind, val = classify_tag(m.group(1))
-        if kind == "sound":
-            out.append((True, f"[{val}]"))
-        elif kind == "raw":
-            out.append((True, m.group(0)))
+        for kind, val in classify_parts(m.group(1)):
+            if kind == "sound":
+                out.append((True, f"[{val}]"))
+            elif kind == "raw":
+                out.append((True, f"[{val}]"))
+            elif kind == "stretch":
+                out.append((True, _stretch_mod.marker(*val)))
         last = m.end()
     if last < len(text):
         out.append((False, text[last:]))
@@ -264,7 +404,13 @@ def _protect_tags(text: str):
 
 def ignored_tags(text: str) -> List[str]:
     """Tags in a sentence that the app skips (shown as a warning)."""
-    return [m.group(0) for m in TAG_RE.finditer(text) if classify_tag(m.group(1))[0] == "ignore"]
+    out = []
+    for m in TAG_RE.finditer(text):
+        parts = classify_parts(m.group(1))
+        bad = [str(v) for k, v in parts if k == "ignore"]
+        if bad:
+            out.append(m.group(0) if len(parts) == 1 else "[" + ", ".join(bad) + "]")
+    return out
 
 
 def normalize_for_tts(text: str, dictionary: Optional[Dict[str, str]] = None) -> str:
@@ -298,10 +444,32 @@ def _replace_words(s: str, word_keys: Dict[str, str]) -> str:
     return "".join(word_keys.get(t, t) for t in tokens)
 
 
+# PyThaiTTS-style readings: "เพ็ด-ชะ-บุ-รี" (hyphens mark syllables) or IPA
+# ("/pʰet̚˨˩.../"). OmniVoice reads Thai text, so hyphens between Thai letters
+# are dropped and IPA readings are left out (the word is read as written).
+_READING_HYPHEN = re.compile(r"(?<=[\u0E01-\u0E4E])\s*-\s*(?=[\u0E01-\u0E4E])")
+_IPA_MARKS = re.compile("[\u02E5-\u02E9\u0250-\u02AF\u02B0-\u02B8\u031A\u0361\u02D0]")
+
+
+def is_ipa_reading(value: str) -> bool:
+    v = (value or "").strip()
+    return (v.startswith("/") and v.endswith("/") and len(v) > 2) or bool(_IPA_MARKS.search(v))
+
+
+def reading_for_tts(value: str) -> Optional[str]:
+    """A dictionary reading as OmniVoice should get it; None = not usable (IPA)."""
+    if is_ipa_reading(value):
+        return None
+    return _READING_HYPHEN.sub("", value)
+
+
 def _normalize_plain(text: str, dictionary: Optional[Dict[str, str]] = None) -> str:
     entries = dict(DEFAULT_DICTIONARY)
     if dictionary:
-        entries.update({k: v for k, v in dictionary.items() if k})
+        for k, v in dictionary.items():
+            r = reading_for_tts(v) if k else None
+            if r is not None:
+                entries[k] = r
     s = text.translate(THAI_DIGITS)
 
     # 1. user + default dictionary.
@@ -348,6 +516,8 @@ class Segment:
     extra_pause: float = 0.0  # seconds added after this segment ([หยุด])
     section_title: str = ""  # from a "# heading" line
     voice: Optional[str] = None  # voice name from a [เสียง ...] tag; None = the project's voice
+    sfx_before: List[str] = field(default_factory=list)  # sound-effect clip ids played before the sentence
+    sfx_after: List[str] = field(default_factory=list)  # ... and after it
 
 
 # Boundary strength after a unit: where is it natural to stop and breathe?
@@ -570,6 +740,7 @@ def split_script(script: str, target_chars: int = 150, max_chars: int = 220, min
     a new section (a longer pause); ``#`` lines are labels and are not spoken.
     """
     segments: List[Segment] = []
+    pending_sfx: List[str] = []  # effects waiting for the next sentence (tag at a paragraph start)
     section, para_idx = 0, 0
     title = ""
     para_lines: List[str] = []
@@ -589,32 +760,60 @@ def split_script(script: str, target_chars: int = 150, max_chars: int = 220, min
                 for t, strong in split_paragraph(buf.strip(), target_chars, max_chars, min_chars):
                     segments.append(Segment(t.strip(), "sentence" if strong else "clause", section, para_idx, mood, speed,
                                             section_title=title, voice=voice))
+                    if pending_sfx:
+                        segments[-1].sfx_before, pending_sfx[:] = list(pending_sfx), []
                 # cut by a tag in the middle of a line: only a short breath
                 if mid_line and segments[-1].text.rstrip()[-1:] not in SENTENCE_END:
                     segments[-1].pause = "clause"
-            elif buf.strip() and len(segments) > before:  # only sound tags left: keep with previous
-                segments[-1].text += " " + buf.strip()
+            elif buf.strip():  # only inline tags left ([ลาก หวอ 3], [laughs] ...)
+                spoken = any(k in ("sound", "raw", "stretch", "stretch_next")
+                             for m in TAG_RE.finditer(buf) for k, _ in classify_parts(m.group(1)))
+                if len(segments) > before and (not spoken or not segments[-1].sfx_after):
+                    segments[-1].text += " " + buf.strip()  # keep with the previous sentence
+                elif not spoken:
+                    pass  # only tags the app skips, nothing before them: drop (as before)
+                else:
+                    if len(segments) > before:  # sentence -> effect -> these tags: no long gap
+                        segments[-1].pause = "clause"
+                    # a sound effect sits between the previous sentence and these
+                    # tags (or nothing came before them in this paragraph): give
+                    # them their own segment so the order stays as written:
+                    # speech -> [explosion] -> drawn-out หวอ
+                    segments.append(Segment(buf.strip(), "clause", section, para_idx, mood, speed,
+                                            section_title=title, voice=voice))
+                    if pending_sfx:
+                        segments[-1].sfx_before, pending_sfx[:] = list(pending_sfx), []
             buf = ""
 
         last = 0
         for m in TAG_RE.finditer(text):
-            kind, val = classify_tag(m.group(1))
-            if kind in ("sound", "raw", "ignore"):
+            parts = classify_parts(m.group(1))
+            if all(k in INLINE_KINDS for k, _ in parts):
                 continue  # stays inside the sentence
             buf += text[last:m.start()]
             last = m.end()
             rest_of_line = TAG_RE.sub("", text[m.end():].split("\n", 1)[0])
             emit(mid_line=bool(rest_of_line.strip()))
-            if kind == "mood":
-                mood = val
-            elif kind == "speed":
-                speed = val
-            elif kind == "reset":
-                mood, speed = None, 1.0
-            elif kind == "voice":
-                voice, mood = (val or None), None
-            elif kind == "pause" and segments:
-                segments[-1].extra_pause = round(segments[-1].extra_pause + val, 2)
+            inline = [p.strip() for p, (k, _) in zip(re.split(r"[,，]", m.group(1)), parts) if k in ("sound", "raw", "stretch")]
+            if inline and len(parts) > 1:  # [sighs, sad]: the sound stays where the tag was
+                buf += "[" + ", ".join(inline) + "]"
+            # a voice tag resets the mood, so read it before a mood in the same tag
+            for kind, val in sorted(parts, key=lambda kv: kv[0] != "voice"):
+                if kind == "mood":
+                    mood = val
+                elif kind == "speed":
+                    speed = val
+                elif kind == "reset":
+                    mood, speed = None, 1.0
+                elif kind == "voice":
+                    voice, mood = (val or None), None
+                elif kind == "pause" and segments:
+                    segments[-1].extra_pause = round(segments[-1].extra_pause + val, 2)
+                elif kind == "sfx":
+                    if len(segments) > before:  # after speech in this paragraph
+                        segments[-1].sfx_after.append(val)
+                    else:  # at the start of a paragraph: before its first sentence
+                        pending_sfx.append(val)
         buf += text[last:]
         emit()
         if len(segments) > before:
@@ -636,6 +835,8 @@ def split_script(script: str, target_chars: int = 150, max_chars: int = 220, min
             continue
         para_lines.append(line)
     flush()
+    if pending_sfx and segments:  # effects after the last sentence of the script
+        segments[-1].sfx_after.extend(pending_sfx)
     return segments
 
 

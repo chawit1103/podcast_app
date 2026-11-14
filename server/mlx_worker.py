@@ -54,6 +54,8 @@ def main() -> None:
                 if model is None:
                     raise RuntimeError("MLX model is not loaded")
                 ref = np.load(req["ref_tokens"]).astype(np.int32)
+                if req.get("seed") is not None:  # alternative take: reproducible sampling
+                    mx.random.seed(int(req["seed"]))
                 kw = {"text": req["text"], "language": req.get("language", "th"),
                       "ref_tokens": mx.array(ref), "ref_text": req.get("ref_text"),
                       "num_steps": int(req.get("num_steps", 32)),

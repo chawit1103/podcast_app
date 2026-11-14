@@ -74,6 +74,23 @@ def check_reference_file(path: Path) -> None:
         raise ValueError(f"ไฟล์เสียงต้นแบบใหญ่เกินไป ({size / 1048576:.1f} MB) ใช้คลิปสั้น 5–10 วินาที")
 
 
+# Alternative takes for "best of N" (verify.py picks the one Whisper hears best).
+# 1: 4 % slower, still deterministic (a different length changes the whole
+#    decoding path, without the risk of sampling); 2+: light sampling with a
+#    fixed seed, so a take can be reproduced.
+TAKE_TEMPERATURE = float(os.environ.get("PODCAST_TAKE_TEMPERATURE", "0.3"))
+
+
+def take_params(variant: int, speed: float):
+    """-> (speed, class_temperature, seed) for take number `variant`."""
+    variant = int(variant or 0)
+    if variant <= 0:
+        return speed, 0.0, None
+    if variant == 1:
+        return round(speed * 0.96, 3), 0.0, None
+    return speed, TAKE_TEMPERATURE, 1000 + variant
+
+
 class EngineBusy(RuntimeError):
     """The model is busy with another request for longer than the caller wants to wait."""
 
@@ -345,8 +362,12 @@ class Engine:
 
     # ------------------------------------------------------------ synthesis
     def synthesize(
-        self, text: str, prompt_path: Path, speed: float = 1.0, num_step: int = 32, timeout: Optional[float] = None
+        self, text: str, prompt_path: Path, speed: float = 1.0, num_step: int = 32, timeout: Optional[float] = None,
+        variant: int = 0,
     ) -> np.ndarray:
+        """variant 0 = the normal, deterministic take. Other variants give a
+        different take of the same text for "best of N" (see take_params)."""
+        speed, temperature, seed = take_params(variant, speed)
         self._require_ready()
         if prompt_path is None or not Path(prompt_path).is_file():
             raise FileNotFoundError(f"ไม่พบไฟล์เสียงต้นแบบ (prompt.pt) ของเสียงนี้: {prompt_path}")
@@ -354,20 +375,25 @@ class Engine:
             if self.mock:
                 return _mock_audio(text, speed)
             if self.backend == "mlx":
-                return self._synthesize_mlx(text, Path(prompt_path), speed, num_step)
+                return self._synthesize_mlx(text, Path(prompt_path), speed, num_step, temperature, seed)
             prompt = self._load_prompt(Path(prompt_path))
+            if seed is not None:
+                import torch
+
+                torch.manual_seed(seed)
             audio = self._model.generate(
                 text=text,
                 language="th",
                 voice_clone_prompt=prompt,
                 speed=speed,
                 num_step=int(num_step),
-                class_temperature=0.0,  # deterministic: same text -> same voice
+                class_temperature=temperature,  # 0.0 = deterministic: same text -> same voice
             )
             return np.asarray(audio[0], dtype=np.float32)
 
 
-    def _synthesize_mlx(self, text: str, prompt_path: Path, speed: float, num_step: int) -> np.ndarray:
+    def _synthesize_mlx(self, text: str, prompt_path: Path, speed: float, num_step: int,
+                        temperature: float = 0.0, seed: Optional[int] = None) -> np.ndarray:
         """Caller holds self._lock."""
         import mlx_backend as mb
 
@@ -386,7 +412,7 @@ class Engine:
             self._mlx.request(
                 {"cmd": "synth", "text": text, "ref_tokens": str(ref_file), "ref_text": prompt.ref_text,
                  "duration_s": duration, "num_steps": int(num_step), "language": "th",
-                 "class_temperature": 0.0, "out": str(out_file)},
+                 "class_temperature": float(temperature), "seed": seed, "out": str(out_file)},
                 timeout=max(120.0, 30.0 * duration),
             )
         except mb.WorkerError as e:

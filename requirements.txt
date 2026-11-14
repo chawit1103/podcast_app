@@ -11,3 +11,5 @@ soundfile>=0.12,<1
 scipy>=1.10,<2
 audiotsm>=0.1.2,<0.2
 python-crfsuite>=0.9.9,<0.10
+# Optional: draft read-through + word check (setup_draft.command). The app runs without it.
+pythaitts>=1.0,<2

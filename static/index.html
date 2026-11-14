@@ -19,6 +19,9 @@
     <button data-view="projects" class="active">เรื่อง & ตอน</button>
     <button data-view="voices">คลังเสียง</button>
     <button data-view="dictionary">คำอ่าน</button>
+    <button data-view="sfx">เสียงประกอบ</button>
+    <button data-view="tags">คู่มือ Audio Tag</button>
+    <button data-view="prompt" title="สร้าง Prompt สำหรับให้ AI เขียนบท จากแท็ก เสียง และเสียงประกอบที่แอปมีตอนนี้">Prompt Master</button>
   </nav>
   <div id="engine" class="pill">กำลังเชื่อมต่อ…</div>
   <select id="backend" class="backend" title="ตัวประมวลผลเสียง">
@@ -86,6 +89,15 @@
       </label>
       <div class="spacer"></div>
       <button class="btn" id="btn-play-all" title="เริ่มฟังจากประโยคที่คลิกหรือแก้ล่าสุด (หรือประโยคที่เคอร์เซอร์อยู่ในบท)">▶ ฟังต่อเนื่อง</button>
+      <button class="btn" id="btn-draft" title="ฟังทั้งตอนด้วยเสียงร่าง (PyThaiTTS · MakHam) ภายในไม่กี่วินาที ก่อนสร้างเสียงจริง">ฟังร่างด่วน</button>
+      <button class="btn" id="btn-wordcheck" title="หาคำที่ระบบอาจอ่านผิด เช่น ชื่อเฉพาะ คำทับศัพท์ หรือคำสะกดผิด">ตรวจคำอ่าน</button>
+      <select id="s-verify" class="verify-pick" title="ตรวจเสียงหลังสร้าง — ค่าเริ่มต้นคือไม่ตรวจ เพราะคุณฟังเองทุกประโยคอยู่แล้ว">
+        <option value="off">ไม่ตรวจเสียง (เร็วที่สุด)</option>
+        <option value="quick">ตรวจเร็ว (ไม่ใช้ Whisper)</option>
+        <option value="risk">Whisper ฟังเฉพาะคำเสี่ยง (หลังสร้างครบ)</option>
+        <option value="check">Whisper ฟังทุกประโยค (หลังสร้างครบ)</option>
+        <option value="auto">Whisper ฟังทันที + สร้างซ้ำ 3 รอบ (ช้าที่สุด)</option>
+      </select>
       <button class="btn primary" id="btn-generate">สร้างเสียง</button>
       <button class="btn danger hidden" id="btn-cancel">หยุด</button>
       <div class="export-group">
@@ -106,6 +118,10 @@
       <div class="progress-text"></div>
     </div>
     <div id="export-result" class="notice hidden"></div>
+    <div id="draft-result" class="notice draft-box hidden"></div>
+    <div id="wordcheck-result" class="panel wordcheck hidden"></div>
+    <div id="riskreview-result" class="panel wordcheck riskreview hidden"></div>
+    <div id="taglint-result" class="panel taglint hidden"></div>
 
     <div class="editor">
       <div class="col script-col">
@@ -135,6 +151,13 @@
                 <option value="24">สมดุล เร็วขึ้นราว 1.3 เท่า (24 ขั้น)</option>
                 <option value="16">เร็วขึ้นราว 2 เท่า (16 ขั้น)</option>
               </select>
+            </label>
+            <label class="field">วิธีลากเสียง (แท็ก [drawn out …])
+              <select id="s-stretch">
+                <option value="psola">PSOLA · เนื้อเสียงจริงจากโมเดล</option>
+                <option value="world">WORLD · เรียบนิ่ง ฟังสังเคราะห์กว่า</option>
+              </select>
+              <span class="muted small" id="stretch-hint">เปลี่ยนแล้วเฉพาะประโยคที่มีแท็กลากต้องสร้างใหม่</span>
             </label>
             <label class="field">ความยาวต่อประโยค <span id="v-chars" class="val"></span>
               <input type="range" id="s-chars" min="80" max="220" step="10">
@@ -170,10 +193,11 @@
 • เว้นบรรทัดว่าง 1 บรรทัด = ขึ้นย่อหน้าใหม่ (หยุดนานขึ้น)
 • บรรทัด --- หรือ # ชื่อช่วง = เปลี่ยนช่วง (หยุดนานที่สุด ไม่ถูกอ่าน)
 • ไม่ต้องใส่จุดหรือจุลภาค ระบบตัดประโยคไทยให้เอง
-• ใส่แท็กได้ เช่น [ตื่นเต้น] [กระซิบ] [หัวเราะ] [ช้า] [หยุด 2] [ปกติ]
-  (กดปุ่มแท็กด้านบนเพื่อแทรกตรงตำแหน่งเคอร์เซอร์)"></textarea>
+• ใส่แท็กแบบ ElevenLabs ได้ เช่น [excited] [whispers] [laughs] [slowly] [long pause] [normal]
+  (กดปุ่มแท็กด้านบนเพื่อแทรกตรงตำแหน่งเคอร์เซอร์ · ดูวิธีใช้และฟังตัวอย่างที่แท็บ “คู่มือ Audio Tag”)"></textarea>
         <div class="row">
           <button class="btn primary" id="btn-split">บันทึกและแบ่งประโยค</button>
+          <button class="btn" id="btn-taglint" title="ตรวจว่าแท็กทุกตัวในบทแอปรู้จัก และเสียงที่พูดมีคลิปอารมณ์นั้นจริง (ไม่ต้องบันทึกก่อน)">ตรวจแท็ก</button>
           <span class="muted small" id="save-state"></span>
         </div>
 
@@ -189,6 +213,7 @@
             <span class="chip error">ผิดพลาด</span>
           </div>
         </div>
+        <div id="check-bar" class="check-bar hidden"></div>
         <div id="outline" class="outline hidden"></div>
         <div id="segments" class="segments"></div>
       </div>
@@ -246,6 +271,7 @@
         <div class="row">
           <select id="dict-voice" title="เสียงที่ใช้ฟัง"></select>
           <button class="btn primary small" id="btn-dict-listen">▶ ฟังด้วยเสียงนี้</button>
+          <button class="btn small" id="btn-dict-draft" title="ฟังทันทีด้วยเสียงร่าง (PyThaiTTS · MakHam) ไม่ต้องรอโมเดลหลัก">ฟังเสียงร่าง (เร็ว)</button>
           <audio id="dict-audio" controls class="hidden"></audio>
         </div>
         <p class="muted small">คำที่เป็นคำไทยล้วน (เช่น เขา) จะถูกแทนเฉพาะเมื่อเป็นคำเดี่ยว ไม่แทนในคำอื่น เช่น ภูเขา · ลองสะกดได้หลายแบบ เช่น เขา → เค้า แล้วกดฟังเทียบก่อนบันทึก</p>
@@ -253,18 +279,216 @@
       </div>
       <div class="panel">
         <div class="col-head">
-          <h2>พจนานุกรมของฉัน</h2>
+          <h2>พจนานุกรมของฉัน <span class="dict-count muted small" id="dict-count"></span></h2>
           <button class="btn small" id="btn-dict-add">+ เพิ่มคำ</button>
         </div>
+        <input type="search" id="dict-search" class="dict-search" placeholder="ค้นหาคำหรือคำอ่านในพจนานุกรม…">
+        <div class="dict-dirty hidden" id="dict-dirty">มีการแก้ไขที่ยังไม่ได้บันทึก — กด “บันทึกพจนานุกรม” ก่อนออกจากหน้านี้</div>
         <table class="dict-table">
-          <thead><tr><th>เขียนว่า</th><th>ให้อ่านว่า</th><th></th></tr></thead>
+          <thead><tr><th>เขียนว่า</th><th>ให้อ่านว่า</th><th title="จำนวนประโยคในบททุกตอนที่คำนี้มีผล">พบในบท</th><th></th></tr></thead>
           <tbody id="dict-rows"></tbody>
         </table>
         <button class="btn primary" id="btn-dict-save">บันทึกพจนานุกรม</button>
+        <div class="row dict-io">
+          <label class="btn small" title="ไฟล์ custom_dict ของ PyThaiTTS: JSON {&quot;คำ&quot;: &quot;คำอ่าน&quot;} หรือ TSV / CSV / คำ: คำอ่าน">นำเข้าไฟล์…<input type="file" id="dict-import" accept=".json,.tsv,.csv,.txt" hidden></label>
+          <a class="btn small" href="/api/dictionary/export?fmt=json" download>ส่งออก JSON</a>
+          <a class="btn small" href="/api/dictionary/export?fmt=tsv" download>ส่งออก TSV</a>
+        </div>
+        <p class="muted small">ใช้รูปแบบเดียวกับ custom_dict ของ PyThaiTTS · คำอ่านแบบมีขีดแบ่งพยางค์ เช่น เพ็ด-ชะ-บุ-รี ใช้ได้ (แอปตัดขีดออกก่อนส่งให้โมเดล) · คำอ่านแบบ IPA จะถูกข้าม เพราะ OmniVoice อ่านได้แต่ตัวอักษรไทย</p>
         <details class="defaults">
           <summary>คำที่ระบบรู้จักอยู่แล้ว</summary>
           <div id="dict-defaults"></div>
         </details>
+      </div>
+    </div>
+  </section>
+  <!-- ============ SOUND EFFECTS ============ -->
+  <section id="view-sfx" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>เสียงประกอบ</h1>
+        <p class="muted">อัปโหลดไฟล์ WAV หรือ MP3 แล้วตั้งชื่อเป็นแท็ก เมื่อบทมีแท็กชื่อนั้น เช่น <code>[door creaking]</code> แอปจะหยุดพูด เล่นเสียงนี้ แล้วพูดต่อ</p>
+      </div>
+    </div>
+    <div class="voice-layout">
+      <form id="sfx-form" class="panel">
+        <h2>เพิ่มเสียงประกอบ</h2>
+        <label class="field">ไฟล์เสียง (WAV, MP3, FLAC, OGG, M4A)
+          <input type="file" name="file" accept=".wav,.mp3,.flac,.ogg,.m4a,.aiff,.aif,audio/*" required>
+        </label>
+        <label class="field">ชื่อแท็ก (ภาษาอังกฤษแบบ ElevenLabs v4)
+          <input name="name" required placeholder="เช่น door creaking, thunder rumbling, footsteps" list="sfx-suggest">
+          <datalist id="sfx-suggest">
+            <option value="door creaking"><option value="footsteps"><option value="thunder rumbling"><option value="clapping">
+            <option value="dog barking"><option value="owl hooting"><option value="rain"><option value="temple bell">
+            <option value="gunshot"><option value="explosion"><option value="knocking"><option value="horse galloping">
+          </datalist>
+        </label>
+        <label class="field">ชื่ออื่นที่ใช้แทนได้ (คั่นด้วย ,)
+          <input name="aliases" placeholder="เช่น ประตูเปิด, เสียงประตู">
+        </label>
+        <label class="field">ใช้ตอนไหน (บอก AI ใน Prompt Master)
+          <input name="desc" maxlength="300" placeholder="เช่น ประตูไม้เก่าเปิดช้าๆ เหมาะกับฉากผี ฉากบ้านร้าง">
+        </label>
+        <div class="grid2">
+          <label class="field">ความดัง <span class="val" id="sfx-vol-val">0 dB</span>
+            <input type="range" name="volume_db" min="-24" max="12" step="1" value="0">
+          </label>
+          <label class="field">ความยาวสูงสุด (วินาที)
+            <input type="number" name="max_seconds" min="0" max="60" step="0.5" value="0" title="0 = ใช้ทั้งไฟล์">
+          </label>
+        </div>
+        <button class="btn primary" type="submit">เพิ่มเสียงประกอบ</button>
+        <div class="tips">
+          <strong>วิธีใช้</strong>
+          <ul>
+            <li>ในบทพิมพ์ <code>[ชื่อแท็ก]</code> ตรงจุดที่ต้องการ เช่น <code>ประตูเปิดออก [door creaking] แล้วเขาก็เดินเข้ามา</code></li>
+            <li>วางไว้บรรทัดเดียวโดดๆ ก็ได้ เสียงจะเล่นก่อนย่อหน้าถัดไป</li>
+            <li>แอปตัดช่วงเงียบหัวท้ายไฟล์ และปรับความดังให้เข้ากับเสียงพูดเอง ปรับเพิ่มลดได้ด้วยแถบความดัง</li>
+            <li>ไฟล์ยาวเกิน ใส่ "ความยาวสูงสุด" แอปจะตัดและค่อยๆ เบาเสียงตอนท้าย (0 = ใช้ทั้งไฟล์ สูงสุด 60 วินาที)</li>
+            <li>เพิ่มหรือแก้ชื่อแล้ว บทที่มีแท็กชื่อนั้นจะถูกแบ่งประโยคใหม่ทันที ประโยคที่ถูกตัดใหม่ต้องกดสร้างเสียงใหม่ จึงควรเพิ่มเสียงประกอบก่อนสร้างเสียงทั้งตอน</li>
+          </ul>
+          <strong>หาไฟล์จากไหน</strong>
+          <ul>
+            <li>สร้างจาก Sound Effects ของ ElevenLabs แล้วดาวน์โหลด หรือคลังฟรี เช่น Pixabay, Freesound (เลือกสัญญาอนุญาต CC0)</li>
+            <li>ใช้เฉพาะไฟล์ที่มีสิทธิ์ใช้ในงานเผยแพร่</li>
+          </ul>
+        </div>
+      </form>
+      <div id="sfx-list" class="voice-list"></div>
+    </div>
+  </section>
+
+  <!-- ============ AUDIO TAG GUIDE ============ -->
+  <section id="view-tags" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>คู่มือ Audio Tag</h1>
+        <p class="muted">กำกับน้ำเสียงในบทด้วยแท็กในวงเล็บเหลี่ยม ใช้ชื่อแบบเดียวกับ ElevenLabs Eleven v4 · กด ▶ เพื่อฟังเทียบว่าใส่แท็กแล้วเสียงเปลี่ยนอย่างไร</p>
+      </div>
+    </div>
+
+    <div class="guide">
+      <div class="panel guide-basics">
+        <h2>หลักการใช้ 6 ข้อ</h2>
+        <ol>
+          <li><b>แท็กคือคำสั่ง ไม่ใช่คำอ่าน</b> พิมพ์ในวงเล็บเหลี่ยม เช่น <code>[excited]</code> ระบบไม่อ่านออกเสียงคำในวงเล็บ</li>
+          <li><b>วางแท็กไว้หน้าคำที่ต้องการให้เปลี่ยน</b> เช่น <code>[whispers] อย่าบอกใครนะ</code></li>
+          <li><b>อารมณ์ (Emotion) และความเร็ว มีผลจนจบย่อหน้า</b> (จนถึงบรรทัดว่าง) หรือจนเจอแท็กใหม่ ใช้ <code>[normal]</code> เพื่อกลับเป็นปกติกลางย่อหน้า</li>
+          <li><b>เสียงปฏิกิริยาและการหยุด มีผลเฉพาะจุดนั้น</b> เช่น <code>[laughs]</code> <code>[long pause]</code></li>
+          <li><b>รวมหลายแท็กได้ด้วยจุลภาค</b> แบบ v4 เช่น <code>[sad, slowly]</code> <code>[voice V05, angry]</code> <code>[sighs, tired]</code></li>
+          <li><b>แท็กไทยแบบเดิมยังใช้ได้</b> เช่น <code>[หัวเราะ]</code> = <code>[laughs]</code>, <code>[หยุด 2]</code> = <code>[long pause]</code>, <code>[ลาก บรื้น 2 สั่น]</code> = <code>[drawn out บรื้น 2 shaky]</code></li>
+        </ol>
+        <div class="guide-example">
+          <div class="muted small">ตัวอย่างบทที่ใช้แท็กหลายแบบ</div>
+<pre>[warm] สวัสดีครับทุกคน วันนี้มีเรื่องเล่าจากวังหลวง [laughs] รับรองว่าแซ่บ
+
+[mysterious, slowly] คืนนั้น ไม่มีใครกล้าเดินผ่านตำหนักฝ่ายใน [long pause] เพราะมีเสียงร้องไห้ดังออกมาทุกคืน
+
+[voice V05, sad] หลานเอ๊ย [sighs] ยายเห็นมากับตา
+
+[narrator] [excited] แล้วความจริงก็ถูกเปิดเผยในเช้าวันรุ่งขึ้น</pre>
+        </div>
+      </div>
+
+      <div class="panel guide-samples">
+        <h2>เสียงตัวอย่าง</h2>
+        <p class="muted small">เลือกเสียงที่ใช้ฟังตัวอย่าง ครั้งแรกระบบจะสร้างเสียงให้ (ราว 3–10 วินาทีต่อคลิป) แล้วเก็บไว้ ครั้งต่อไปกดฟังได้ทันที · แท็กกลุ่มอารมณ์ได้ผลเฉพาะเสียงที่มีคลิปอารมณ์นั้นในคลังเสียง</p>
+        <div class="row wrap">
+          <label class="field">เสียงผู้เล่า <select id="g-voice"></select></label>
+          <label class="field">เสียงตัวละคร (สำหรับ [voice …]) <select id="g-other"></select></label>
+        </div>
+        <div id="g-voice-info" class="muted small"></div>
+        <div class="row">
+          <button class="btn primary" id="g-make-all">สร้างเสียงตัวอย่างทั้งหมด</button>
+          <button class="btn danger hidden" id="g-stop">หยุด</button>
+          <span class="muted small" id="g-progress"></span>
+        </div>
+      </div>
+
+      <nav class="guide-toc" id="g-toc"></nav>
+      <div id="g-groups"></div>
+
+      <div class="panel guide-notes">
+        <h2>เทียบกับ ElevenLabs Eleven v4</h2>
+        <p class="small"><span class="badge v4-same">เหมือน v4</span> ชื่อและความหมายเดียวกับ Eleven v4 · <span class="badge v4-close">แนวเดียวกับ v4</span> v4 มีแนวคิดนี้ แต่ที่นี่ทำงานต่างเล็กน้อย (อ่านคำอธิบายในการ์ด) · <span class="badge v4-app">เฉพาะแอปนี้</span> v4 ไม่มีแท็กนี้</p>
+        <ul class="small">
+          <li>Eleven v4 ให้ AI ตีความน้ำเสียงจากคำในแท็กได้อิสระ ส่วนแอปนี้ใช้โมเดล OmniVoice ซึ่งเปลี่ยนอารมณ์ได้โดย <b>สลับคลิปเสียงต้นแบบ</b> จึงต้องอัดคลิปอารมณ์ไว้ในคลังเสียงก่อน (แท็บ คลังเสียง → อารมณ์ของเสียงนี้) ตั้งชื่อคลิปเป็นไทยหรืออังกฤษก็ได้ เช่น “ดีใจ” หรือ “happy”</li>
+          <li>ใน v4 อารมณ์มีผลต่อไปเรื่อยๆ ส่วนที่นี่หมดผลเมื่อขึ้นย่อหน้าใหม่ ถ้าอยากให้ทั้งย่อหน้าถัดไปเป็นอารมณ์เดิม ให้ใส่แท็กซ้ำที่ต้นย่อหน้า</li>
+          <li>เครื่องหมายวรรคตอนช่วยจังหวะได้เหมือน v4: <code>...</code> เว้นจังหวะกลางประโยค · <code>!</code> <code>?</code> เปลี่ยนน้ำเสียงท้ายประโยค · บรรทัดว่าง = ย่อหน้าใหม่ (หยุดนานขึ้น)</li>
+        </ul>
+        <h2>แท็กของ v4 ที่ใช้ที่นี่ไม่ได้</h2>
+        <p class="small">ระบบจะข้ามแท็กเหล่านี้ (ไม่อ่านออกเสียง) และขึ้นคำเตือนที่ประโยค · ยกเว้นเสียงประกอบฉาก ซึ่งใช้ได้เมื่ออัปโหลดไฟล์ชื่อเดียวกันในแท็บ <a href="#sfx">เสียงประกอบ</a></p>
+        <div id="g-unsupported" class="small"></div>
+      </div>
+    </div>
+  </section>
+  <!-- ============ PROMPT MASTER ============ -->
+  <section id="view-prompt" class="view hidden">
+    <div class="view-head">
+      <div>
+        <h1>Prompt Master</h1>
+        <p class="muted">Prompt สำหรับให้ AI (Claude, ChatGPT, Gemini) เขียนบท แอปใส่รายการแท็ก เสียงตัวละคร คลิปอารมณ์ และเสียงประกอบที่มีอยู่ตอนนี้ให้เองทุกครั้ง เพิ่มเสียงประกอบหรือเสียงใหม่แล้วไม่ต้องแก้ skill หรือแก้ Prompt</p>
+      </div>
+    </div>
+    <div class="pm-layout">
+      <div class="panel pm-input">
+        <h2>1 · ตั้งค่าและวางเรื่อง</h2>
+        <label class="field">แม่แบบ (สไตล์การเล่า)
+          <div class="row">
+            <select id="pm-template"></select>
+            <button class="btn small" id="pm-edit-toggle" title="แก้ไขแม่แบบนี้ หรือสร้างแม่แบบใหม่">แก้ไขแม่แบบ</button>
+          </div>
+        </label>
+        <div id="pm-editor" class="pm-editor hidden">
+          <label class="field">ชื่อแม่แบบ <input id="pm-t-title"></label>
+          <label class="field">ข้อความแม่แบบ
+            <textarea id="pm-t-text" rows="14" spellcheck="false"></textarea>
+          </label>
+          <div class="muted small">ช่องที่แอปเติมให้: <code>{{TAG_CATALOG}}</code> รายการแท็กล่าสุด · <code>{{STORY}}</code> เรื่องที่วาง · <code>{{NARRATOR}}</code> เสียงผู้เล่าและอารมณ์ที่มี · <code>{{LENGTH}}</code> ความยาว · <code>{{NOTES}}</code> คำสั่งเพิ่มเติม · <code>{{DATE}}</code> · ถ้าไม่ใส่ {{TAG_CATALOG}} หรือ {{STORY}} แอปจะต่อท้ายให้เอง</div>
+          <div class="row wrap">
+            <button class="btn small primary" id="pm-t-save">บันทึกแม่แบบ</button>
+            <button class="btn small" id="pm-t-new">บันทึกเป็นแม่แบบใหม่</button>
+            <button class="btn small ghost" id="pm-t-reset">คืนค่าเดิม</button>
+            <span class="muted small" id="pm-t-state"></span>
+          </div>
+        </div>
+        <div class="grid2">
+          <label class="field">เสียงผู้เล่าหลัก (เสียงของตอน)
+            <select id="pm-narrator"></select>
+          </label>
+          <label class="field">ความยาว
+            <select id="pm-length"></select>
+          </label>
+        </div>
+        <label class="field">คำสั่งเพิ่มเติม (ไม่ใส่ก็ได้)
+          <input id="pm-notes" placeholder="เช่น เน้นมุก ใช้พิธีกรคู่กับ V02 ห้ามเกิน 3 เสียงประกอบ">
+        </label>
+        <label class="field">เรื่องที่จะเล่า (ข่าว โพสต์ บทความ โน้ต)
+          <textarea id="pm-story" rows="10" placeholder="วางเรื่องที่ต้องการเล่าตรงนี้ ถ้าเว้นว่าง Prompt จะมีช่อง <<วางเรื่องที่ต้องการเล่าตรงนี้>> ไว้ให้วางทีหลัง"></textarea>
+        </label>
+        <div class="row">
+          <button class="btn primary" id="pm-build">สร้าง Prompt</button>
+          <button class="btn dark" id="pm-copy">📋 คัดลอก Prompt</button>
+          <span class="muted small" id="pm-info"></span>
+        </div>
+      </div>
+      <div class="pm-right">
+        <div class="panel">
+          <div class="col-head"><h2>2 · Prompt ที่ได้</h2><span class="muted small" id="pm-chars"></span></div>
+          <textarea id="pm-out" rows="18" readonly spellcheck="false" class="pm-out"></textarea>
+          <div class="muted small">ใช้กับ n8n หรือสคริปต์ได้: <code id="pm-url"></code></div>
+        </div>
+        <div class="panel">
+          <h2>3 · ตรวจบทที่ AI เขียนกลับมา</h2>
+          <textarea id="pm-check" rows="8" spellcheck="false" placeholder="วางบทที่ได้จาก AI แล้วกดตรวจ แอปจะหาแท็กที่ไม่รู้จัก อารมณ์ที่เสียงไม่มีคลิป และข้อความที่แอปจะอ่านผิด"></textarea>
+          <div class="row">
+            <button class="btn" id="pm-lint">ตรวจแท็ก</button>
+            <button class="btn small hidden" id="pm-fix-all">แก้ตามคำแนะนำทั้งหมด</button>
+            <button class="btn small ghost" id="pm-copy-check">📋 คัดลอกบท</button>
+          </div>
+          <div id="pm-lint-result"></div>
+        </div>
       </div>
     </div>
   </section>

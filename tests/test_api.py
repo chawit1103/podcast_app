@@ -299,3 +299,132 @@ def test_voice_menu_overrides_the_script_voice(app_env):
 
     seg = client.patch(f"{url}/{second['id']}", json={"voice": "__script__"}).json()  # back to the tag
     assert seg["voice_override"] is None and seg["voice_id_used"] == mom["id"]
+
+
+def test_stretch_tag_generates_and_method_setting(app_env, monkeypatch):
+    """[ลาก ...] makes the word a separate model call; changing the method only
+    marks sentences with the tag as needing regeneration."""
+    client, main, _ = app_env
+    assert '<select id="s-stretch">' in client.get("/").text
+    assert "world_available" in client.get("/api/presets").json()
+    meta = _make_voice(client, "ข้อความ")
+    script = "รถวิ่งผ่านหน้าบ้านไป [ลาก บรื้น 2 สั่น] แล้วก็เงียบ\n\nย่อหน้าธรรมดาไม่มีแท็ก"
+    p = client.post("/api/projects", json={"title": "เสียงลาก", "voice_id": meta["id"], "script": script}).json()
+    assert p["settings"]["stretch_method"] == "psola"
+    seen = []
+    real = main.engine.synthesize
+
+    def spy(text, prompt, speed=1.0, num_step=32, timeout=None):
+        seen.append(text)
+        return real(text, prompt, speed, num_step, timeout)
+
+    monkeypatch.setattr(main.engine, "synthesize", spy)
+    client.post(f"/api/projects/{p['id']}/generate", json={"mode": "all"})
+    _wait(lambda: (client.get(f"/api/projects/{p['id']}").json()["job"] or {}).get("state") == "finished", 30)
+    assert "บรื้น" in seen and not any("[ลาก" in t for t in seen)
+    view = client.get(f"/api/projects/{p['id']}").json()
+    assert view["counts"]["done"] == 2 and view["segments"][0]["tag_warning"] is None
+
+    assert client.put(f"/api/projects/{p['id']}", json={"settings": {"stretch_method": "nope"}}).status_code == 400
+    view = client.put(f"/api/projects/{p['id']}", json={"settings": {"stretch_method": "world"}}).json()
+    assert view["settings"]["stretch_method"] == "world"
+    states = [s["state"] for s in view["segments"]]
+    assert states == ["stale", "done"]
+
+
+def test_stretch_tag_typo_and_unknown_style(app_env):
+    client, _, _ = app_env
+    meta = _make_voice(client, "ข้อความ")
+    script = "ประตูเปิด [ลาก เอี๊ยด 1 ขี้น]\n\nรถวิ่ง [ลาก บรื้น 2 ยาวๆ]"
+    p = client.post("/api/projects", json={"title": "พิมพ์ผิด", "voice_id": meta["id"], "script": script}).json()
+    a, b = p["segments"]
+    assert "[ลาก:เอี๊ยด:1:rise]" in a["tts_text"] and a["tag_warning"] is None
+    assert "[ลาก:บรื้น:2:]" in b["tts_text"] and "ยาวๆ" in b["tag_warning"]
+
+
+def test_english_mood_tag_uses_the_thai_clip_and_tag_samples(app_env):
+    client, main, data = app_env
+    wav = ("clip.wav", _wav_bytes(), "audio/wav")
+    v = client.post("/api/voices", data={"name": "ทดสอบแท็ก", "ref_text": "ข้อความ"}, files={"file": wav}).json()
+    client.post(f"/api/voices/{v['id']}/moods", data={"mood": "ดีใจ", "ref_text": "ข้อความ"}, files={"file": wav})
+    p = client.post("/api/projects", json={"title": "แท็กอังกฤษ", "voice_id": v["id"],
+                                           "script": "[excited] ข่าวดีมาก\n\n[whispers] เบาๆ นะ"}).json()
+    a, b = p["segments"]
+    assert a["mood_used"] == "ดีใจ" and a["mood_warning"] is None  # no ตื่นเต้น clip: ดีใจ is next in line
+    assert b["mood_used"] == "" and b["mood_warning"]  # no whisper clip: main clip, with a warning
+
+    pr = client.get("/api/presets").json()
+    keys = {t["key"] for t in pr["tags"]["tags"]}
+    assert {"laughs", "excited", "long-pause", "drawn-shaky"} <= keys
+
+    q = {"voice": v["id"]}
+    assert client.post("/api/tag-samples/status", json=q).json()["laughs"] == {"tagged": False, "plain": False}
+    r = client.post("/api/tag-samples/laughs/tagged", json=q)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
+    assert sf.read(io.BytesIO(r.content))[0].size > 0
+    assert client.post("/api/tag-samples/status", json=q).json()["laughs"]["tagged"] is True
+    assert client.post("/api/tag-samples/long-pause/plain", json=q).status_code == 200
+    assert client.post("/api/tag-samples/nope/tagged", json=q).status_code == 404
+    assert client.post("/api/tag-samples/laughs/other", json=q).status_code == 404
+    assert client.post("/api/tag-samples/laughs/tagged", json={"voice": "missing"}).status_code == 404
+    assert (data / "cache" / "tag_samples" / v["id"]).is_dir()
+
+    # the plain variant is the same words without tags
+    t = main._TAGS_BY_KEY["long-pause"]
+    assert main.tag_sample_script(t, "plain", None) == "และผลการตรวจก็ออกมาว่า ไม่ใช่ลูกของเขา"
+
+
+def _sfx_wav(seconds=0.6, freq=880, sr=44100):
+    t = np.arange(int(seconds * sr)) / sr
+    x = np.concatenate([np.zeros(int(0.3 * sr)), 0.5 * np.sin(2 * np.pi * freq * t), np.zeros(int(0.3 * sr))])
+    buf = io.BytesIO()
+    sf.write(buf, x.astype(np.float32), sr, format="WAV")
+    return buf.getvalue()
+
+
+def test_sound_effect_library_inserts_clips(app_env):
+    client, main, data = app_env
+    wav = ("clip.wav", _wav_bytes(), "audio/wav")
+    v = client.post("/api/voices", data={"name": "ผู้เล่าเสียงประกอบ", "ref_text": "ข้อความ"}, files={"file": wav}).json()
+    script = "ผู้เล่าเริ่มเล่า\n\n[door creaking]\n\nประตูเปิดออก [door creaking] แล้วเขาก็เข้ามา"
+    p = client.post("/api/projects", json={"title": "เสียงประกอบ", "voice_id": v["id"], "script": script}).json()
+    assert len(p["segments"]) == 2 and "door creaking" in p["segments"][1]["text"]  # not in the library yet: skipped
+    assert p["segments"][1]["tag_warning"]
+
+    # reserved names and bad files are refused
+    fx = ("door.wav", _sfx_wav(), "audio/wav")
+    assert client.post("/api/sfx", data={"name": "pause"}, files={"file": fx}).status_code == 400
+    assert client.post("/api/sfx", data={"name": "door creaking"},
+                       files={"file": ("x.txt", b"hello", "text/plain")}).status_code == 400
+    r = client.post("/api/sfx", data={"name": "Door creaking", "aliases": "ประตูเปิด"}, files={"file": fx})
+    assert r.status_code == 200, r.text
+    door = r.json()
+    assert door["name"] == "door creaking" and door["aliases"] == ["ประตูเปิด"]
+    assert 0.5 < door["seconds"] < 0.75  # silence trimmed
+    assert client.post("/api/sfx", data={"name": "ประตูเปิด"}, files={"file": fx}).status_code == 400  # taken
+    assert client.get(f"/api/sfx/{door['id']}/audio").status_code == 200
+
+    # adding the clip re-reads the script: the tag is now an effect
+    segs = client.get(f"/api/projects/{p['id']}").json()["segments"]
+    assert [s["text"] for s in segs] == ["ผู้เล่าเริ่มเล่า", "ประตูเปิดออก", "แล้วเขาก็เข้ามา"]
+    assert segs[1]["sfx_before"] == [door["id"]] and segs[1]["sfx_after"] == [door["id"]]
+    assert segs[1]["sfx_names"] == {"before": ["door creaking"], "after": ["door creaking"]}
+
+    client.post(f"/api/projects/{p['id']}/generate", json={"mode": "missing"})
+    _wait(lambda: (client.get(f"/api/projects/{p['id']}").json()["job"] or {}).get("state") == "finished", 30)
+    plain = sf.read(io.BytesIO(client.get(f"/api/projects/{p['id']}/segments/{segs[0]['id']}/audio").content))[0]
+    with_fx = sf.read(io.BytesIO(client.get(f"/api/projects/{p['id']}/segments/{segs[1]['id']}/audio").content))[0]
+    speech_only = sf.read(str(data / "projects" / p["id"] / "segments" / f"{segs[1]['id']}.wav"))[0]
+    assert len(with_fx) > len(speech_only) + int(2 * 0.5 * main.SAMPLE_RATE)  # two clips added
+    assert len(plain) > 0
+
+    out = client.post(f"/api/projects/{p['id']}/export", json={"format": "wav"}).json()
+    full = sf.read(io.BytesIO(client.get(out["url"]).content))[0]
+    assert len(full) > len(with_fx)
+
+    # louder clip, then delete: the tag goes back to being skipped
+    louder = client.put(f"/api/sfx/{door['id']}", json={"volume_db": 6}).json()
+    assert louder["volume_db"] == 6
+    assert client.delete(f"/api/sfx/{door['id']}").status_code == 200
+    segs = client.get(f"/api/projects/{p['id']}").json()["segments"]
+    assert all(not s["sfx_before"] and not s["sfx_after"] for s in segs)

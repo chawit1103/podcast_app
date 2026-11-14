@@ -218,9 +218,120 @@ def test_mai_yamok_repeats_only_the_word_before_it():
         # short dictionary words stay whole
         "เขานั่งรอทุกวันๆ": "เขานั่งรอทุกวันทุกวัน",
         "ผู้ใหญ่ๆ": "ผู้ใหญ่ผู้ใหญ่",
+        # short compound ending in an intensifier: double only the intensifier
+        "เจอมากับตัวจริงๆ ฟังจบแล้ว": "เจอมากับตัวจริงจริง ฟังจบแล้ว",
+        "อยู่ดีๆ ก็หายไป": "อยู่ดีดี ก็หายไป",
+        "เด็กเล็กๆ": "เด็กเล็กเล็ก",
+        "ของจริงๆ": "ของจริงจริง",
+        "พอดีๆ": "พอดีพอดี",
+        "ปีก่อนๆ": "ปีก่อนปีก่อน",
+        "อยู่บ้านเก่าๆ กับนายผู้หญิง": "อยู่บ้านเก่าเก่า กับนายผู้หญิง",
+        "เสื้อสีขาวๆ": "เสื้อสีขาวขาว",
         "ฝนตกปรอยๆในวังเงียบ": "ฝนตกปรอยปรอยในวังเงียบ",
         "[หัวเราะ] ดีๆ ครับ": "[laughter] ดีดี ครับ",
         "ๆ เริ่มต้น": "เริ่มต้น",
     }
     for text, spoken in cases.items():
         assert normalize_for_tts(text) == spoken, text
+
+
+# ---------------------------------------------------------------- Eleven v4-style English tags
+def test_english_tags_match_the_old_thai_tags():
+    from thai_text import classify_tag
+
+    pairs = [("laughs", "หัวเราะ"), ("sighs", "ถอนหายใจ"), ("slowly", "ช้า"), ("rushed", "เร็ว"),
+             ("very slowly", "ช้ามาก"), ("very fast", "เร็วมาก"), ("long pause", "หยุด 2"), ("pause", "หยุด"),
+             ("normal", "ปกติ"), ("narrator", "เสียงหลัก"), ("voice V05", "เสียง V05"),
+             ("drawn out บรื้น 2 shaky", "ลาก บรื้น 2 สั่น"), ("drawn out เอี๊ยด 2 rising", "ลาก เอี๊ยด 2 ขึ้น")]
+    for en, th in pairs:
+        assert classify_tag(en) == classify_tag(th), (en, th)
+    assert classify_tag("Laughs") == ("sound", "laughter")
+    assert classify_tag("pause 3") == ("pause", 3.0)
+    assert classify_tag("short pause") == ("pause", 0.5)
+    assert classify_tag("excited") == ("mood", "excited")
+    assert classify_tag("ดีใจ") == ("mood", "ดีใจ")  # old scripts keep their mood names
+
+
+def test_v4_only_tags_are_skipped_not_read():
+    from thai_text import classify_tag, ignored_tags, normalize_for_tts
+
+    for t in ("footsteps", "thunder rumbling", "British accent", "pirate voice"):
+        assert classify_tag(t)[0] == "ignore", t
+    text = "แล้วก็ [footsteps] เงียบ"
+    assert ignored_tags(text) == ["[footsteps]"]
+    assert "footsteps" not in normalize_for_tts(text)
+
+
+def test_combined_tags_apply_each_part():
+    from thai_text import split_script, normalize_for_tts
+
+    segs = split_script("[voice V05, sad] หลานเอ๊ย ยายรอมานานแล้ว [sighs, slowly] ยายเหนื่อยเหลือเกิน", 150, 220, 8)
+    assert segs[0].voice == "V05" and segs[0].mood == "sad" and segs[0].speed == 1.0
+    assert segs[-1].speed == 0.88 and segs[-1].voice == "V05" and segs[-1].mood == "sad"
+    assert "[ลาก:เฮ้อ:1:fall]" in normalize_for_tts(segs[-1].text)
+
+
+def test_bare_drawn_out_holds_the_next_word():
+    from thai_text import normalize_for_tts
+
+    assert normalize_for_tts("ระฆังดัง [drawn out 2.5] หง่างงง แล้วเงียบ") == "ระฆังดัง [ลาก:หง่าง:2.5:] แล้วเงียบ"
+    assert normalize_for_tts("รถผ่าน [drawn out shaky] บรื้น ไป") == "รถผ่าน [ลาก:บรื้น:1.8:vib] ไป"
+    assert normalize_for_tts("ไม่มีคำ [drawn out]") == "ไม่มีคำ"
+
+
+def test_mood_tag_finds_a_thai_or_english_clip():
+    from tag_catalog import mood_candidates
+
+    assert mood_candidates("excited") == ["excited", "ตื่นเต้น", "ดีใจ"]
+    assert mood_candidates("mad")[1:] == ["angry", "โกรธ"]
+    assert mood_candidates("ดีใจ") == ["ดีใจ", "happy"]
+    assert mood_candidates("ไม่มีในรายการ") == ["ไม่มีในรายการ"]
+
+
+def test_ju_ju_is_written_once_for_the_model():
+    from thai_text import normalize_for_tts
+
+    # the model doubles จู่ on its own; จู่จู่ came out as "จู่จู่ จู่จู่"
+    for t in ("แล้วจู่ๆ ประตูก็เปิด", "แล้วจู่ ๆ ประตูก็เปิด", "แล้วจู่จู่ ประตูก็เปิด"):
+        assert normalize_for_tts(t) == "แล้วจู่ ประตูก็เปิด", t
+    assert normalize_for_tts("ค่อยๆ เดิน") == "ค่อยค่อย เดิน"  # other words unchanged
+
+
+def test_sfx_between_sentence_and_drawn_out_word_keeps_order():
+    """[explosion] before an inline-only tag must play before that tag, not after it."""
+    import thai_text as tt
+
+    tt.set_sfx_names({"explosion": "sx1", "thunder": "sx2"})
+    try:
+        segs = tt.split_script("แล้วเสียงหวอก็ดังขึ้น [explosion] [ลาก หวอ 3 ขึ้น] [หยุด 1]")
+        assert [s.text for s in segs] == ["แล้วเสียงหวอก็ดังขึ้น", "[ลาก หวอ 3 ขึ้น]"]
+        assert segs[0].sfx_after == ["sx1"] and segs[0].pause == "clause"
+        assert segs[1].sfx_after == [] and segs[1].extra_pause == 1.0
+        # tag written before the effect: stays in the sentence, effect after it
+        segs = tt.split_script("แล้วเสียงหวอก็ดังขึ้น [ลาก หวอ 3 ขึ้น] [explosion]")
+        assert [s.text for s in segs] == ["แล้วเสียงหวอก็ดังขึ้น [ลาก หวอ 3 ขึ้น]"] and segs[0].sfx_after == ["sx1"]
+        # paragraph that starts with an effect then only a drawn-out word: not dropped
+        segs = tt.split_script("[thunder] [ลาก หวอ 2]")
+        assert [s.text for s in segs] == ["[ลาก หวอ 2]"] and segs[0].sfx_before == ["sx2"]
+        # an inline sound inside a sentence is untouched
+        assert [s.text for s in tt.split_script("เขาหัวเราะ [laughs] ไม่หยุด")] == ["เขาหัวเราะ [laughs] ไม่หยุด"]
+    finally:
+        tt.set_sfx_names({})
+
+
+
+def test_sigh_is_read_as_drawn_out_heu_or_a_library_clip():
+    """OmniVoice ignores its [sigh] token, so [sighs] is a falling "เฮ้อ" in the
+    narrator's voice; a sound-effect clip named after the tag replaces it."""
+    import thai_text as tt
+
+    for tag in ("[sighs]", "[ถอนหายใจ]", "[sigh]"):
+        assert tt.normalize_for_tts(f"ร้องไห้ {tag} ตั้งแต่นั้น") == "ร้องไห้ [ลาก:เฮ้อ:1:fall] ตั้งแต่นั้น"
+    assert tt.normalize_for_tts("ขำ [laughs] มาก") == "ขำ [laughter] มาก"  # other reactions unchanged
+    assert tt.sfx_name_problem("sighs") is None  # may be used as a clip name
+    tt.set_sfx_names({"sighs": "c1"})
+    try:
+        segs = tt.split_script("ร้องไห้ [ถอนหายใจ] ตั้งแต่นั้นนายก็หายไป")
+        assert [(s.text, s.sfx_after) for s in segs] == [("ร้องไห้", ["c1"]), ("ตั้งแต่นั้นนายก็หายไป", [])]
+    finally:
+        tt.set_sfx_names({})

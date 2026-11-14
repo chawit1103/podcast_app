@@ -111,7 +111,11 @@ def episode_gain(chunks: List[np.ndarray], pauses: List[float], sr: int, target_
 def build_episode(parts: List[Tuple[Path, float]], sr: int, target_lufs: float = -16.0, tempo: float = 1.0) -> np.ndarray:
     """parts = [(wav_path, pause_after_seconds), ...]; tempo < 1 slows the speech (pauses unchanged)."""
     chunks = prepare_segments([p for p, _ in parts], sr, tempo)
-    pauses = [pause for _, pause in parts]
+    return join_episode(chunks, [pause for _, pause in parts], sr, target_lufs)
+
+
+def join_episode(chunks: List[np.ndarray], pauses: List[float], sr: int, target_lufs: float = -16.0) -> np.ndarray:
+    """Prepared chunks + pauses -> the whole episode at one loudness, with lead silence."""
     gain = episode_gain(chunks, pauses, sr, target_lufs)
     lead = np.zeros(int(LEAD_SECONDS * sr), dtype=np.float32)
     return np.concatenate([lead, _join(chunks, pauses, sr) * gain, lead]).astype(np.float32)

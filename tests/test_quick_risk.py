@@ -105,13 +105,30 @@ def env(tmp_path_factory):
 RISKY = "แล้วท่านตวลสเลงก็เดินทางมาถึงเมืองนี้ในคืนที่ฝนตกหนัก"
 
 
-def test_default_quick_mode_never_calls_whisper(env):
+def test_default_mode_is_off_and_never_checks(env):
+    """Checking is off by default: the user listens to every sentence anyway."""
     client, main, _ = env
     heard = []
     main.verifier.fake_hear = lambda ref: heard.append(ref) or ref
     try:
         p = _project(client, SENTENCE)
-        assert p["settings"]["verify"] == "quick"
+        assert p["settings"]["verify"] == "off"
+        client.post(f"/api/projects/{p['id']}/generate", json={"mode": "missing"})
+        p = _wait_job(client, p["id"])
+        seg = p["segments"][0]
+        assert seg["state"] == "done" and seg["check"] is None and seg["quick"] is None
+        assert heard == []
+    finally:
+        main.verifier.fake_hear = None
+
+
+def test_quick_mode_never_calls_whisper(env):
+    client, main, _ = env
+    heard = []
+    main.verifier.fake_hear = lambda ref: heard.append(ref) or ref
+    try:
+        p = _project(client, SENTENCE)
+        client.put(f"/api/projects/{p['id']}", json={"settings": {"verify": "quick"}})
         client.post(f"/api/projects/{p['id']}/generate", json={"mode": "missing"})
         p = _wait_job(client, p["id"])
         seg = p["segments"][0]

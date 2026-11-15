@@ -438,7 +438,7 @@ class Engine:
         The voice is the clip's original audio plus what is said in it (VoxCPM2
         encodes audio itself; the OmniVoice prompt.pt is only used for its loudness). VoxCPM2 always samples,
         so every take has a fixed seed: the same sentence gives the same audio.
-        It has no speed control: speed is applied afterwards without changing pitch.
+        It has no speed control, and stretching afterwards spoils it: `speed` is ignored.
         """
         import audio_utils
         import mlx_backend as mb
@@ -473,8 +473,9 @@ class Engine:
             raise
         raw = np.asarray(np.load(out_file), dtype=np.float32).reshape(-1)
         audio = audio_utils.resample(raw, int(msg.get("sample_rate") or 48000), SAMPLE_RATE)
-        if speed and abs(float(speed) - 1.0) > 0.01:
-            audio = audio_utils.stretch(audio, SAMPLE_RATE, float(speed))
+        # No time-stretch: WSOLA made VoxCPM2 speech wavy (2026-11-15: the app's sentence at
+        # speed 0.792 matched "test file + WSOLA 0.792" exactly; pitch jumps 0.015 -> 0.026).
+        # VoxCPM2 has no speed control, so the speed setting does not apply to it.
         try:
             rms = getattr(self._load_prompt(prompt_path), "ref_rms", None)
         except Exception:  # loudness is cosmetic: never fail a sentence for it

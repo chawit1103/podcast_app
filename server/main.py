@@ -271,10 +271,12 @@ def render_key(seg: dict, p: dict, voice: Optional[dict] = None) -> str:
     prompt, mood, _ = resolve_prompt(voice, seg, s)
     stamp = prompt.stat().st_mtime if prompt and prompt.exists() else 0
     vid = voice["id"] if voice else p.get("voice_id")
-    raw = f'{seg["tts_text"]}|{vid}|{mood}|{stamp}|{segment_speed(seg, s)}|{s["num_step"]}'
+    vox = engine.backend == "voxcpm2"
+    speed = "-" if vox else segment_speed(seg, s)  # VoxCPM2 ignores speed (stretching made it wavy)
+    raw = f'{seg["tts_text"]}|{vid}|{mood}|{stamp}|{speed}|{s["num_step"]}'
     if stretch.has_stretch(seg["tts_text"]):  # only these sentences depend on the method
         raw += f'|{s.get("stretch_method") or "psola"}'
-    if engine.backend == "voxcpm2":  # a different model: its audio never counts as OmniVoice's (or back)
+    if vox:  # a different model: its audio never counts as OmniVoice's (or back)
         raw += "|voxcpm2+text"  # +text: clones with the clip's transcript (older audio: clip only)
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
 

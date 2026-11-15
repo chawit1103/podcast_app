@@ -121,13 +121,14 @@ def test_alternative_take_uses_another_fixed_seed(vox_env):
     assert _requests(vox_env.log, "synth_vox")[-1]["seed"] == 1002
 
 
-def test_speed_is_applied_after_generation(vox_env):
+def test_speed_does_not_stretch_voxcpm_audio(vox_env):
+    """Stretching made VoxCPM2 wavy, so the speed setting is not applied to it."""
     e = _ready(vox_env.make())
     p = _voice(vox_env.tmp)
     text = "ทดสอบความเร็วของเสียงพูด"
     normal = e.synthesize(text, p, speed=1.0)
-    fast = e.synthesize(text, p, speed=1.25)
-    assert len(fast) < 0.9 * len(normal)
+    slow = e.synthesize(text, p, speed=0.79)
+    assert len(slow) == len(normal)
 
 
 def test_meta_ref_file_is_used(vox_env):

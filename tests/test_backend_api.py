@@ -93,3 +93,15 @@ def test_voxcpm_audio_is_tracked_apart_from_omnivoice(app, monkeypatch):
     assert main._legacy_key(seg, p, None) is None  # old OmniVoice audio never counts as VoxCPM2's
     monkeypatch.setattr(main.engine, "backend", "mlx")
     assert main.render_key(seg, p, None) == omni  # PyTorch and MLX OmniVoice share audio, as before
+
+
+def test_voxcpm_key_ignores_speed(app, monkeypatch):
+    """VoxCPM2 does not use speed: changing it must not ask to regenerate (and old stretched audio is stale)."""
+    _, main, _ = app
+    seg = {"id": "s1", "tts_text": "สวัสดีครับ"}
+    slow = {"voice_id": None, "settings": {"speed": 0.9, "num_step": 32}}
+    normal = {"voice_id": None, "settings": {"speed": 1.0, "num_step": 32}}
+    monkeypatch.setattr(main.engine, "backend", "voxcpm2")
+    assert main.render_key(seg, slow, None) == main.render_key(seg, normal, None)
+    monkeypatch.setattr(main.engine, "backend", "torch")
+    assert main.render_key(seg, slow, None) != main.render_key(seg, normal, None)

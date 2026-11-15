@@ -275,7 +275,7 @@ def render_key(seg: dict, p: dict, voice: Optional[dict] = None) -> str:
     if stretch.has_stretch(seg["tts_text"]):  # only these sentences depend on the method
         raw += f'|{s.get("stretch_method") or "psola"}'
     if engine.backend == "voxcpm2":  # a different model: its audio never counts as OmniVoice's (or back)
-        raw += "|voxcpm2"
+        raw += "|voxcpm2+text"  # +text: clones with the clip's transcript (older audio: clip only)
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 

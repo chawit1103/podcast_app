@@ -435,8 +435,8 @@ class Engine:
                         variant: int = 0) -> np.ndarray:
         """VoxCPM2 through the MLX worker. Caller holds self._lock.
 
-        The voice is the clip's original WAV (VoxCPM2 encodes audio itself; the
-        OmniVoice prompt.pt is only used for its loudness). VoxCPM2 always samples,
+        The voice is the clip's original audio plus what is said in it (VoxCPM2
+        encodes audio itself; the OmniVoice prompt.pt is only used for its loudness). VoxCPM2 always samples,
         so every take has a fixed seed: the same sentence gives the same audio.
         It has no speed control: speed is applied afterwards without changing pitch.
         """
@@ -449,6 +449,7 @@ class Engine:
                 self.error = "MLX หยุดทำงาน — กดโหลดโมเดลใหม่ หรือเปลี่ยนตัวประมวลผล"
             raise RuntimeError(self.error)
         ref_wav = mb.voice_wav(prompt_path)
+        ref_text = mb.voice_ref_text(prompt_path)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         out_file = self.work_dir / "out_vox.npy"
         try:
@@ -459,6 +460,8 @@ class Engine:
         try:
             msg = self._mlx.request(
                 {"cmd": "synth_vox", "text": text, "ref_audio": str(ref_wav),
+                 # clip + its transcript ("ultimate cloning"): steadier, closer to the voice
+                 "prompt_audio": str(ref_wav) if ref_text else None, "prompt_text": ref_text or None,
                  "inference_timesteps": mb.voxcpm_steps(num_step), "cfg_value": cfg,
                  "seed": 1000 + variant if variant else 0, "out": str(out_file)},
                 timeout=max(180.0, 3.0 * len(text)),

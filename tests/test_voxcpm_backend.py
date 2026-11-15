@@ -102,6 +102,7 @@ def test_clones_from_the_wav_and_returns_24k(vox_env):
     assert req["ref_audio"] == str(p.parent / "ref.wav")
     assert req["text"] == text and req["inference_timesteps"] == 10 and req["cfg_value"] == 2.0
     assert req["seed"] == 0  # fixed seed: same sentence -> same audio
+    assert req["prompt_audio"] is None and req["prompt_text"] is None  # no meta.json: clip only
     assert not _requests(vox_env.log, "synth")  # OmniVoice command not used
 
 
@@ -171,3 +172,44 @@ def test_voxcpm_unavailable_without_mlx_audio_model(vox_env, monkeypatch, tmp_pa
     monkeypatch.setattr(vox_env.mb, "APP_DIR", tmp_path / "no_app")  # no .mlx-venv/.../voxcpm2 there
     ok, why = vox_env.mb.voxcpm_availability()
     assert not ok and "setup_mlx" in why
+
+
+def test_clip_text_is_sent_with_the_clip(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp, wav="ref.mp3",
+               meta={"ref_file": "ref.mp3", "ref_text": " สถาบันการศึกษาแห่งนี้ ", "ref_seconds": 7.77})
+    e.synthesize("ทดสอบ", p)
+    req = _requests(vox_env.log, "synth_vox")[-1]
+    assert req["prompt_text"] == "สถาบันการศึกษาแห่งนี้"
+    assert req["prompt_audio"] == req["ref_audio"] and req["ref_audio"].endswith("ref.mp3")
+
+
+def test_mood_clip_text_comes_from_the_voice_meta(vox_env):
+    e = _ready(vox_env.make())
+    vdir = vox_env.tmp / "v"
+    mood = vdir / "moods" / "5bfaeda9"
+    mood.mkdir(parents=True)
+    (mood / "prompt.pt").write_text("x", encoding="utf-8")
+    (mood / "ref.wav").write_bytes(b"RIFF" + b"\0" * 100)
+    (vdir / "meta.json").write_text(json.dumps({"ref_text": "เสียงหลัก", "moods": {
+        "ดีใจ": {"dir": "5bfaeda9", "ref_file": "ref.wav", "ref_text": "ดีใจมากเลย", "ref_seconds": 8.9}}}),
+        encoding="utf-8")
+    e.synthesize("ทดสอบ", mood / "prompt.pt")
+    req = _requests(vox_env.log, "synth_vox")[-1]
+    assert req["prompt_text"] == "ดีใจมากเลย" and req["ref_audio"] == str(mood / "ref.wav")
+
+
+def test_long_auto_transcribed_clip_is_sent_without_text(vox_env):
+    """Core transcribed only the first ~20 s: that text does not match the whole clip."""
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp, meta={"ref_text": "ครึ่งแรก", "ref_seconds": 28.5, "auto_transcribed": True})
+    e.synthesize("ทดสอบ", p)
+    assert _requests(vox_env.log, "synth_vox")[-1]["prompt_text"] is None
+
+
+def test_long_typed_clip_keeps_its_text(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp, meta={"ref_text": "ข้อความที่พิมพ์เองทั้งคลิป", "ref_seconds": 23.5,
+                                  "auto_transcribed": False})
+    e.synthesize("ทดสอบ", p)
+    assert _requests(vox_env.log, "synth_vox")[-1]["prompt_text"] == "ข้อความที่พิมพ์เองทั้งคลิป"

@@ -107,6 +107,38 @@ def voice_wav(prompt_path: Path) -> Path:
     raise FileNotFoundError(f"ไม่พบคลิปเสียงต้นฉบับของเสียงนี้ที่ {folder.name} — VoxCPM2 ต้องใช้คลิปต้นฉบับ")
 
 
+CLIP_TEXT_MAX_S = 20.0  # Core trims longer clips before transcribing: that text is only part of the clip
+
+
+def voice_ref_text(prompt_path: Path) -> str:
+    """What is said in the clip voice_wav() returns, or "" when it may not match the whole clip.
+
+    VoxCPM2 clones best with the clip *and* its transcript (A/B on 2026-11-15, Aroon2:
+    pitch jumps 0.017 vs 0.045 without text; the user also heard it as the best).
+    Base voice: meta.json next to prompt.pt. Mood clip: the voice's meta.json -> moods[*].dir.
+    """
+    folder = Path(prompt_path).parent
+    meta, entry = folder / "meta.json", None
+    try:
+        if meta.is_file():
+            entry = json.loads(meta.read_text(encoding="utf-8"))
+        elif folder.parent.name == "moods":
+            vmeta = json.loads((folder.parent.parent / "meta.json").read_text(encoding="utf-8"))
+            entry = next((m for m in (vmeta.get("moods") or {}).values() if m.get("dir") == folder.name), None)
+    except (OSError, ValueError):
+        entry = None
+    if not entry:
+        return ""
+    text = (entry.get("ref_text") or "").strip()
+    try:
+        long_clip = float(entry.get("ref_seconds") or 0) > CLIP_TEXT_MAX_S
+    except (TypeError, ValueError):
+        long_clip = False
+    if long_clip and entry.get("auto_transcribed"):  # transcript covers only Core's trimmed part
+        return ""
+    return text
+
+
 # --------------------------------------------------------------- Core helpers
 _estimator = None
 

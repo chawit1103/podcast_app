@@ -2,7 +2,7 @@
 # ดับเบิลคลิกครั้งเดียวเพื่อเตรียม VoxCPM2 (โมเดลเสียงตัวที่สอง, Apache-2.0)
 # - ใช้สภาพแวดล้อม MLX เดิม (podcast_app/.mlx-venv) ไม่ติดตั้งอะไรใน Python ของแอป
 # - ดาวน์โหลดโมเดล mlx-community/VoxCPM2-8bit (~3.2 GB ครั้งแรก, ข้ามถ้ามีแล้ว)
-# - ทดลองอ่านภาษาไทย 3 ประโยคด้วยเสียง Aroon2 (หรือเสียงแรกในคลัง) แล้วบอกความเร็ว
+# - ทดลองอ่านภาษาไทย 3 ประโยคด้วยเสียง Aroon2 (คลิป + ข้อความในคลิป เหมือนในแอป) แล้วบอกความเร็ว
 #   ไฟล์ผลลัพธ์: podcast_app/_validation/voxcpm2/  (ไม่ขึ้น git)
 # ปิดแอปก่อนรัน (restart.command เปิดใหม่ทีหลัง) เพื่อไม่ให้สองโมเดลแย่ง RAM
 cd "$(dirname "$0")"
@@ -27,10 +27,10 @@ pick = None
 for meta in sorted(voices.glob("*/meta.json")):
     m = json.loads(meta.read_text(encoding="utf-8"))
     if pick is None or m.get("name") == "Aroon2":
-        pick = (m.get("name"), meta.parent / (m.get("ref_file") or "ref.wav"))
+        pick = (m.get("name"), meta.parent / (m.get("ref_file") or "ref.wav"), (m.get("ref_text") or "").strip())
 if pick is None:
     sys.exit("ไม่พบเสียงในคลังเสียง (data/voices)")
-name, ref = pick
+name, ref, ref_text = pick
 print(f"เสียงที่ใช้ทดสอบ: {name} ({ref})")
 out_dir = Path("_validation/voxcpm2")
 tests = [
@@ -59,6 +59,7 @@ for i, (tid, text) in enumerate(tests, start=2):
     npy = out_dir / f"{tid}.npy"
     t = time.time()
     msg = ask({"id": i, "cmd": "synth_vox", "text": text, "ref_audio": str(ref),
+               "prompt_audio": str(ref) if ref_text else None, "prompt_text": ref_text or None,
                "inference_timesteps": 10, "cfg_value": 2.0, "seed": 0, "out": str(npy)})
     took = time.time() - t
     audio = np.load(npy); npy.unlink()

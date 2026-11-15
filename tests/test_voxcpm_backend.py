@@ -214,3 +214,18 @@ def test_long_typed_clip_keeps_its_text(vox_env):
                                   "auto_transcribed": False})
     e.synthesize("ทดสอบ", p)
     assert _requests(vox_env.log, "synth_vox")[-1]["prompt_text"] == "ข้อความที่พิมพ์เองทั้งคลิป"
+
+
+def test_omnivoice_sound_tags_are_not_sent_to_voxcpm(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp)
+    e.synthesize("[question-en] ท่านผู้ฟังเชื่อไหมครับ... ตะเกียง", p)
+    assert _requests(vox_env.log, "synth_vox")[-1]["text"] == "ท่านผู้ฟังเชื่อไหมครับ... ตะเกียง"
+
+
+def test_sound_tag_alone_gives_short_silence(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp)
+    before = len(_requests(vox_env.log, "synth_vox"))
+    audio = e.synthesize("[laughter]", p)
+    assert len(_requests(vox_env.log, "synth_vox")) == before and len(audio) == int(0.3 * 24000)

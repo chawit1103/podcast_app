@@ -450,6 +450,9 @@ class Engine:
             raise RuntimeError(self.error)
         ref_wav = mb.voice_wav(prompt_path)
         ref_text = mb.voice_ref_text(prompt_path)
+        text = vox_text(text)
+        if not text:  # only an OmniVoice sound such as [laughter]: VoxCPM2 cannot make it
+            return np.zeros(int(0.3 * SAMPLE_RATE), dtype=np.float32)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         out_file = self.work_dir / "out_vox.npy"
         try:
@@ -481,6 +484,20 @@ class Engine:
         except Exception:  # loudness is cosmetic: never fail a sentence for it
             rms = None
         return mb.post_process(audio, rms)
+
+
+_NATIVE_TAG = None
+
+
+def vox_text(text: str) -> str:
+    """Text for VoxCPM2: drop OmniVoice's own sound tags ([question-en], [laughter], ...),
+    which it would otherwise try to read or turn into odd sounds."""
+    global _NATIVE_TAG
+    import re
+
+    if _NATIVE_TAG is None:
+        _NATIVE_TAG = re.compile(r"\[[^\[\]]{1,40}\]")
+    return re.sub(r"\s{2,}", " ", _NATIVE_TAG.sub(" ", text)).strip()
 
 
 def _atomic_write(path: Path, writer) -> None:

@@ -274,11 +274,15 @@ def render_key(seg: dict, p: dict, voice: Optional[dict] = None) -> str:
     raw = f'{seg["tts_text"]}|{vid}|{mood}|{stamp}|{segment_speed(seg, s)}|{s["num_step"]}'
     if stretch.has_stretch(seg["tts_text"]):  # only these sentences depend on the method
         raw += f'|{s.get("stretch_method") or "psola"}'
+    if engine.backend == "voxcpm2":  # a different model: its audio never counts as OmniVoice's (or back)
+        raw += "|voxcpm2"
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 
 def _legacy_key(seg: dict, p: dict, voice: Optional[dict]) -> Optional[str]:
     """Audio made by the first app version (no moods) stays valid if nothing changed."""
+    if engine.backend == "voxcpm2":  # that audio was made by OmniVoice
+        return None
     _, mood, _ = resolve_prompt(voice, seg, p["settings"])
     if mood or seg.get("voice") or seg.get("voice_override") or float(seg.get("speed") or 1.0) != 1.0:
         return None
@@ -674,9 +678,9 @@ from contextlib import asynccontextmanager  # noqa: E402
 @asynccontextmanager
 async def _lifespan(_app):
     saved = (_read_json(APP_SETTINGS, {}) or {}).get("backend")
-    if saved in ("torch", "mlx") and not engine.mock and not os.environ.get("OMNIVOICE_BACKEND"):
-        if saved == "mlx" and not engine.backends()["mlx"]:
-            log.warning("MLX was selected but is not installed; using PyTorch")
+    if saved in ("torch", "mlx", "voxcpm2") and not engine.mock and not os.environ.get("OMNIVOICE_BACKEND"):
+        if saved != "torch" and not engine.backends()[saved]:
+            log.warning("%s was selected but is not installed; using PyTorch", saved)
         else:
             engine.backend = saved
     try:  # built-in readings may have changed since the projects were saved
@@ -801,7 +805,7 @@ class BackendBody(BaseModel):
 
 @app.post("/api/engine/backend")
 def engine_backend(body: BackendBody):
-    """Switch between PyTorch (original) and MLX (faster on Apple Silicon)."""
+    """Switch between PyTorch (original), MLX (faster on Apple Silicon) and VoxCPM2 (another model)."""
     if any(st.get("state") in ("queued", "running") for st in jobs.state.values()):
         raise HTTPException(409, "กำลังสร้างเสียงอยู่ รอให้เสร็จหรือกดหยุดก่อนเปลี่ยนตัวประมวลผล")
     try:

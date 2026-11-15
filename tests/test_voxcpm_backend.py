@@ -1,0 +1,173 @@
+"""VoxCPM2 backend: runs in the MLX worker, clones from the voice's WAV clip.
+
+Uses tests/fake_mlx_worker.py (no MLX, GPU or model download).
+"""
+
+import json
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "server"))
+sys.path.insert(0, str(HERE))
+
+import fakes  # noqa: E402
+
+
+def _wait(cond, timeout=15.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return
+        time.sleep(0.02)
+    raise AssertionError("timed out")
+
+
+@pytest.fixture
+def vox_env(monkeypatch, tmp_path):
+    for name, mod in fakes.fake_modules().items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    monkeypatch.setenv("OMNIVOICE_DEVICE", "cpu")
+    monkeypatch.delenv("PODCAST_TTS_MOCK", raising=False)
+    monkeypatch.setenv("OMNIVOICE_BACKEND", "voxcpm2")
+    monkeypatch.setenv("PODCAST_MLX_PYTHON", sys.executable)
+    monkeypatch.setenv("PODCAST_MLX_WORKER", str(HERE / "fake_mlx_worker.py"))
+    monkeypatch.setenv("PODCAST_DATA_DIR", str(tmp_path / "data"))
+    log = tmp_path / "worker.jsonl"
+    monkeypatch.setenv("FAKE_MLX_LOG", str(log))
+    for k in ("FAKE_MLX_FAIL_LOAD", "FAKE_MLX_EXIT_ON_SYNTH", "OMNIVOICE_VOXCPM_MODEL", "PODCAST_VOXCPM_CFG"):
+        monkeypatch.delenv(k, raising=False)
+    fakes.reset()
+    import engine as engine_module
+    import mlx_backend
+
+    monkeypatch.setattr(mlx_backend, "post_process", lambda audio, rms: audio * 0.5)
+    made = []
+
+    def make():
+        e = engine_module.Engine()
+        made.append(e)
+        return e
+
+    yield SimpleNamespace(make=make, log=log, tmp=tmp_path, mb=mlx_backend)
+    for e in made:
+        e.shutdown()
+
+
+def _ready(e):
+    e.start_loading()
+    _wait(lambda: e.state in ("ready", "error"))
+    return e
+
+
+def _requests(log, cmd):
+    if not log.exists():
+        return []
+    return [r for r in map(json.loads, log.read_text(encoding="utf-8").splitlines()) if r.get("cmd") == cmd]
+
+
+def _voice(tmp, wav="ref.wav", meta=None):
+    d = tmp / "voice"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "prompt.pt").write_text("สถาบันการศึกษาแห่งนี้.", encoding="utf-8")
+    if wav:
+        (d / wav).write_bytes(b"RIFF" + b"\0" * 100)
+    if meta is not None:
+        (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return d / "prompt.pt"
+
+
+def test_loads_voxcpm_weights_in_the_mlx_worker(vox_env):
+    e = _ready(vox_env.make())
+    assert e.state == "ready", e.error
+    assert e.backend == "voxcpm2" and e.device == "mlx"
+    assert fakes.FakeOmniVoice.loads == 0  # no PyTorch OmniVoice in memory
+    assert _requests(vox_env.log, "load")[0]["model"] == "mlx-community/VoxCPM2-8bit"
+
+
+def test_clones_from_the_wav_and_returns_24k(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp)
+    text = "ทดสอบเสียงภาษาไทย"
+    audio = e.synthesize(text, p, speed=1.0, num_step=32)
+    assert audio.dtype == np.float32
+    assert abs(len(audio) - 0.05 * len(text) * 24000) <= 2  # 48 kHz from the model -> 24 kHz app rate
+    assert abs(float(np.max(np.abs(audio))) - 0.15) < 0.01  # post-processing applied
+    req = _requests(vox_env.log, "synth_vox")[-1]
+    assert req["ref_audio"] == str(p.parent / "ref.wav")
+    assert req["text"] == text and req["inference_timesteps"] == 10 and req["cfg_value"] == 2.0
+    assert req["seed"] == 0  # fixed seed: same sentence -> same audio
+    assert not _requests(vox_env.log, "synth")  # OmniVoice command not used
+
+
+def test_quality_setting_maps_to_diffusion_steps(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp)
+    for app_steps, vox_steps in ((24, 8), (16, 6), (99, 10)):
+        e.synthesize("ทดสอบ", p, num_step=app_steps)
+        assert _requests(vox_env.log, "synth_vox")[-1]["inference_timesteps"] == vox_steps
+
+
+def test_alternative_take_uses_another_fixed_seed(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp)
+    e.synthesize("ทดสอบ", p, variant=2)
+    assert _requests(vox_env.log, "synth_vox")[-1]["seed"] == 1002
+
+
+def test_speed_is_applied_after_generation(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp)
+    text = "ทดสอบความเร็วของเสียงพูด"
+    normal = e.synthesize(text, p, speed=1.0)
+    fast = e.synthesize(text, p, speed=1.25)
+    assert len(fast) < 0.9 * len(normal)
+
+
+def test_meta_ref_file_is_used(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp, wav="clip.wav", meta={"ref_file": "clip.wav"})
+    e.synthesize("ทดสอบ", p)
+    assert _requests(vox_env.log, "synth_vox")[-1]["ref_audio"].endswith("clip.wav")
+
+
+def test_mp3_clip_is_used_when_there_is_no_wav(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp, wav="ref.mp3", meta={"ref_file": "ref.mp3"})  # like Aroon2
+    e.synthesize("ทดสอบ", p)
+    assert _requests(vox_env.log, "synth_vox")[-1]["ref_audio"].endswith("ref.mp3")
+
+
+def test_missing_wav_explains_itself(vox_env):
+    e = _ready(vox_env.make())
+    p = _voice(vox_env.tmp, wav=None)
+    with pytest.raises(FileNotFoundError, match="VoxCPM2"):
+        e.synthesize("ทดสอบ", p)
+    assert e.state == "ready"  # one bad voice does not break the engine
+
+
+def test_switch_from_voxcpm_back_to_omnivoice_mlx(vox_env):
+    e = _ready(vox_env.make())
+    assert e.set_backend("mlx") is True
+    _wait(lambda: e.state in ("ready", "error"))
+    assert e.state == "ready" and e.backend == "mlx"
+    assert _requests(vox_env.log, "load")[-1]["model"] == "mlx-community/OmniVoice-bf16"
+
+
+def test_backends_report_voxcpm(vox_env):
+    e = vox_env.make()
+    b = e.backends()
+    assert b["voxcpm2"] is True and b["voxcpm2_hint"] == ""
+
+
+def test_voxcpm_unavailable_without_mlx_audio_model(vox_env, monkeypatch, tmp_path):
+    monkeypatch.delenv("PODCAST_MLX_PYTHON")
+    monkeypatch.setattr(vox_env.mb, "availability", lambda: (True, ""))
+    monkeypatch.setattr(vox_env.mb, "APP_DIR", tmp_path / "no_app")  # no .mlx-venv/.../voxcpm2 there
+    ok, why = vox_env.mb.voxcpm_availability()
+    assert not ok and "setup_mlx" in why

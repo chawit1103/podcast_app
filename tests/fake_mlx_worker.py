@@ -42,6 +42,11 @@ def main():
             t = np.arange(n) / 24000
             np.save(req["out"], (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32))
             reply(id=req["id"], ok=True, samples=n, sample_rate=24000, seconds=0.01)
+        elif cmd == "synth_vox":  # VoxCPM2: 48 kHz, ~0.05 s per character
+            n = int(round(0.05 * len(req["text"]) * 48000))
+            t = np.arange(n) / 48000
+            np.save(req["out"], (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32))
+            reply(id=req["id"], ok=True, samples=n, sample_rate=48000, seconds=0.01)
         elif cmd == "quit":
             reply(id=req["id"], ok=True)
             break

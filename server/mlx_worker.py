@@ -9,6 +9,9 @@ exchanged as .npy files.
 Requests:  {"id", "cmd": "load", "model"}
            {"id", "cmd": "synth", "text", "ref_tokens" (.npy, [T, 8] int32),
             "ref_text", "duration_s", "num_steps", "language", "out" (.npy)}
+           {"id", "cmd": "synth_vox", "text", "ref_audio" (wav path), "prompt_audio",
+            "prompt_text", "inference_timesteps", "cfg_value", "instruct", "seed",
+            "out" (.npy)}   VoxCPM2: clones from the voice's original WAV clip
            {"id", "cmd": "ping"} | {"id", "cmd": "quit"}
 Replies:   {"id", "ok": true, ...} | {"id", "ok": false, "error": "..."}
 """
@@ -70,6 +73,28 @@ def main() -> None:
                 audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
                 np.save(req["out"], audio)
                 reply(id=rid, ok=True, samples=int(audio.size), sample_rate=int(sr or 24000),
+                      seconds=round(time.time() - t, 2))
+            elif cmd == "synth_vox":
+                if model is None:
+                    raise RuntimeError("MLX model is not loaded")
+                if req.get("seed") is not None:  # same seed -> same take (VoxCPM2 always samples)
+                    mx.random.seed(int(req["seed"]))
+                kw = {"text": req["text"], "ref_audio": req["ref_audio"],
+                      "inference_timesteps": int(req.get("inference_timesteps", 10)),
+                      "cfg_value": float(req.get("cfg_value", 2.0))}
+                if req.get("prompt_audio") and req.get("prompt_text"):
+                    kw.update(prompt_audio=req["prompt_audio"], prompt_text=req["prompt_text"])
+                if req.get("instruct"):
+                    kw["instruct"] = req["instruct"]
+                t = time.time()
+                chunks, sr = [], None
+                for r in model.generate(**kw):
+                    chunks.append(np.array(r.audio, dtype=np.float32).reshape(-1))
+                    sr = sr or getattr(r, "sample_rate", None)
+                audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+                np.save(req["out"], audio)
+                sr = int(sr or getattr(model, "sample_rate", 48000) or 48000)
+                reply(id=rid, ok=True, samples=int(audio.size), sample_rate=sr,
                       seconds=round(time.time() - t, 2))
             elif cmd == "ping":
                 reply(id=rid, ok=True)

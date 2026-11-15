@@ -32,6 +32,9 @@ log = logging.getLogger("mlx")
 APP_DIR = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).resolve().parent / "mlx_worker.py"
 DEFAULT_MODEL = "mlx-community/OmniVoice-bf16"
+VOXCPM_MODEL = "mlx-community/VoxCPM2-8bit"  # 3.2 GB, Apache-2.0; only the LM is 8-bit
+# VoxCPM2 "quality" steps (diffusion timesteps) for the app's 32 / 24 / 16 setting
+VOXCPM_STEPS = {32: 10, 24: 8, 16: 6}
 FRAME_RATE = 25  # audio tokens per second (24 kHz / hop 960) in Core and in mlx-audio
 SAMPLE_RATE = 24000
 
@@ -58,6 +61,50 @@ def availability() -> tuple[bool, str]:
     if not worker_script().is_file():
         return False, f"ไม่พบ {worker_script().name}"
     return True, ""
+
+
+def voxcpm_availability() -> tuple[bool, str]:
+    """VoxCPM2 runs in the same MLX environment; it needs mlx-audio with the voxcpm2 model."""
+    ok, why = availability()
+    if not ok:
+        return ok, why
+    if os.environ.get("PODCAST_MLX_PYTHON"):  # custom environment: trust it, the load reports errors
+        return True, ""
+    found = list((APP_DIR / ".mlx-venv" / "lib").glob("python*/site-packages/mlx_audio/tts/models/voxcpm2"))
+    if not found:
+        return False, "mlx-audio ในเครื่องยังไม่มี VoxCPM2 — ดับเบิลคลิก setup_mlx.command เพื่ออัปเดต"
+    return True, ""
+
+
+def voxcpm_steps(num_step: int) -> int:
+    try:
+        n = int(num_step)
+    except (TypeError, ValueError):
+        n = 32
+    return VOXCPM_STEPS.get(n, 10)
+
+
+AUDIO_EXTS = (".wav", ".mp3", ".flac", ".m4a", ".ogg")
+
+
+def voice_wav(prompt_path: Path) -> Path:
+    """The original clip (wav, mp3, ...) next to a voice's (or mood clip's) prompt.pt — VoxCPM2 clones from audio."""
+    folder = Path(prompt_path).parent
+    name = "ref.wav"
+    meta = folder / "meta.json"
+    if meta.is_file():
+        try:
+            name = json.loads(meta.read_text(encoding="utf-8")).get("ref_file") or name
+        except (OSError, ValueError):
+            pass
+    cand = folder / Path(name).name
+    if cand.is_file():
+        return cand
+    for ext in AUDIO_EXTS:  # e.g. Aroon2 was saved as ref.mp3; mlx-audio decodes mp3 too
+        found = sorted(folder.glob(f"*{ext}"))
+        if found:
+            return found[0]
+    raise FileNotFoundError(f"ไม่พบคลิปเสียงต้นฉบับของเสียงนี้ที่ {folder.name} — VoxCPM2 ต้องใช้คลิปต้นฉบับ")
 
 
 # --------------------------------------------------------------- Core helpers

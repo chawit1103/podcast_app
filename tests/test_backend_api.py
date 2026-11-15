@@ -40,12 +40,14 @@ def test_status_reports_backend(app):
     assert s["backend"] == "torch"
     assert s["backends"]["torch"] is True
     assert "mlx" in s["backends"] and "mlx_hint" in s["backends"]
+    assert "voxcpm2" in s["backends"] and "voxcpm2_hint" in s["backends"]
 
 
 def test_menu_offers_both_backends(app):
     c, _, _ = app
     html = c.get("/").text
     assert '<option value="torch">' in html and '<option value="mlx">' in html
+    assert '<option value="voxcpm2">' in html
 
 
 def test_switch_to_torch_is_saved(app):
@@ -77,3 +79,17 @@ def test_cannot_switch_while_generating(app):
         assert c.post("/api/engine/backend", json={"backend": "torch"}).status_code == 409
     finally:
         main.jobs.state.pop("fake-project")
+
+
+def test_voxcpm_audio_is_tracked_apart_from_omnivoice(app, monkeypatch):
+    """Switching to VoxCPM2 marks OmniVoice sentences as 'to regenerate' (and back)."""
+    _, main, _ = app
+    seg = {"id": "s1", "tts_text": "สวัสดีครับ"}
+    p = {"voice_id": None, "settings": {"speed": 1.0, "num_step": 32}}
+    omni = main.render_key(seg, p, None)
+    monkeypatch.setattr(main.engine, "backend", "voxcpm2")
+    vox = main.render_key(seg, p, None)
+    assert vox != omni
+    assert main._legacy_key(seg, p, None) is None  # old OmniVoice audio never counts as VoxCPM2's
+    monkeypatch.setattr(main.engine, "backend", "mlx")
+    assert main.render_key(seg, p, None) == omni  # PyTorch and MLX OmniVoice share audio, as before

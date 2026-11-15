@@ -9,8 +9,10 @@ Environment:
   OMNIVOICE_ASR_MODEL   Whisper model for auto-transcription (default: Core's)
   OMNIVOICE_ASR_DEVICE  device for Whisper, e.g. cpu to keep GPU / MPS memory free
   PODCAST_MAX_REF_MB    largest reference clip accepted (default 50)
-  OMNIVOICE_BACKEND     torch (default) or mlx; the app also remembers the choice
+  OMNIVOICE_BACKEND     torch (default), mlx or voxcpm2; the app also remembers the choice
   OMNIVOICE_MLX_MODEL   MLX weights (default mlx-community/OmniVoice-bf16)
+  OMNIVOICE_VOXCPM_MODEL VoxCPM2 MLX weights (default mlx-community/VoxCPM2-8bit)
+  PODCAST_VOXCPM_CFG    VoxCPM2 guidance strength (default 2.0, minimum 2.0)
   PODCAST_MLX_PYTHON    Python of the MLX environment (default podcast_app/.mlx-venv)
   PODCAST_LOCK_TIMEOUT  seconds an interactive request (preview, new voice) waits
                         for a running generation before answering 'busy' (default 300)
@@ -38,7 +40,8 @@ log = logging.getLogger("engine")
 
 SAMPLE_RATE = 24000
 _MISSING = object()
-BACKENDS = ("torch", "mlx")
+BACKENDS = ("torch", "mlx", "voxcpm2")
+MLX_BACKENDS = ("mlx", "voxcpm2")  # both run in the MLX worker process
 APP_DIR = Path(__file__).resolve().parents[1]
 
 
@@ -132,6 +135,7 @@ class Engine:
         backend = (os.environ.get("OMNIVOICE_BACKEND") or "torch").strip().lower()
         self.backend = backend if backend in BACKENDS else "torch"
         self.mlx_model = os.environ.get("OMNIVOICE_MLX_MODEL") or "mlx-community/OmniVoice-bf16"
+        self.voxcpm_model = os.environ.get("OMNIVOICE_VOXCPM_MODEL") or "mlx-community/VoxCPM2-8bit"
         data_dir = Path(os.environ.get("PODCAST_DATA_DIR") or APP_DIR / "data")
         self.work_dir = data_dir / "cache" / "mlx"
         self.mlx_log = data_dir / "logs" / "mlx_worker.log"
@@ -175,7 +179,7 @@ class Engine:
             with self._state_lock:
                 self.state = "ready"
             return
-        if self.backend == "mlx":
+        if self.backend in MLX_BACKENDS:
             self._load_mlx()
             return
         try:
@@ -202,7 +206,7 @@ class Engine:
             import omnivoice  # noqa: F401  Core helpers (length, post-processing) are needed too
 
             worker = mlx_backend.MlxWorker(self.mlx_log)
-            info = worker.start(self.mlx_model)
+            info = worker.start(self.voxcpm_model if self.backend == "voxcpm2" else self.mlx_model)
         except Exception as e:
             log.exception("MLX backend failed to start")
             with self._state_lock:
@@ -223,17 +227,18 @@ class Engine:
         import mlx_backend
 
         ok, why = mlx_backend.availability()
-        return {"torch": True, "mlx": ok, "mlx_hint": why}
+        vok, vwhy = mlx_backend.voxcpm_availability()
+        return {"torch": True, "mlx": ok, "mlx_hint": why, "voxcpm2": vok, "voxcpm2_hint": vwhy}
 
     def set_backend(self, name: str) -> bool:
         """Switch between PyTorch and MLX; reloads in the background. True if it changed."""
         name = (name or "").strip().lower()
         if name not in BACKENDS:
             raise ValueError(f"ไม่รู้จักตัวประมวลผล {name!r}")
-        if name == "mlx":
+        if name in MLX_BACKENDS:
             import mlx_backend
 
-            ok, why = mlx_backend.availability()
+            ok, why = mlx_backend.availability() if name == "mlx" else mlx_backend.voxcpm_availability()
             if not ok:
                 raise ValueError(why)
         with self._lock, self._state_lock:
@@ -374,6 +379,8 @@ class Engine:
         with _Acquired(self._lock, timeout):
             if self.mock:
                 return _mock_audio(text, speed)
+            if self.backend == "voxcpm2":
+                return self._synthesize_vox(text, Path(prompt_path), speed, num_step, variant)
             if self.backend == "mlx":
                 return self._synthesize_mlx(text, Path(prompt_path), speed, num_step, temperature, seed)
             prompt = self._load_prompt(Path(prompt_path))
@@ -422,6 +429,54 @@ class Engine:
             raise
         raw = np.load(out_file)
         return mb.post_process(raw, getattr(prompt, "ref_rms", None))
+
+
+    def _synthesize_vox(self, text: str, prompt_path: Path, speed: float, num_step: int,
+                        variant: int = 0) -> np.ndarray:
+        """VoxCPM2 through the MLX worker. Caller holds self._lock.
+
+        The voice is the clip's original WAV (VoxCPM2 encodes audio itself; the
+        OmniVoice prompt.pt is only used for its loudness). VoxCPM2 always samples,
+        so every take has a fixed seed: the same sentence gives the same audio.
+        It has no speed control: speed is applied afterwards without changing pitch.
+        """
+        import audio_utils
+        import mlx_backend as mb
+
+        if self._mlx is None or not self._mlx.alive():
+            with self._state_lock:
+                self.state = "error"
+                self.error = "MLX หยุดทำงาน — กดโหลดโมเดลใหม่ หรือเปลี่ยนตัวประมวลผล"
+            raise RuntimeError(self.error)
+        ref_wav = mb.voice_wav(prompt_path)
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        out_file = self.work_dir / "out_vox.npy"
+        try:
+            cfg = max(2.0, float(os.environ.get("PODCAST_VOXCPM_CFG", "2.0")))
+        except ValueError:
+            cfg = 2.0
+        variant = int(variant or 0)
+        try:
+            msg = self._mlx.request(
+                {"cmd": "synth_vox", "text": text, "ref_audio": str(ref_wav),
+                 "inference_timesteps": mb.voxcpm_steps(num_step), "cfg_value": cfg,
+                 "seed": 1000 + variant if variant else 0, "out": str(out_file)},
+                timeout=max(180.0, 3.0 * len(text)),
+            )
+        except mb.WorkerError as e:
+            with self._state_lock:
+                self.state = "error"
+                self.error = str(e)
+            raise
+        raw = np.asarray(np.load(out_file), dtype=np.float32).reshape(-1)
+        audio = audio_utils.resample(raw, int(msg.get("sample_rate") or 48000), SAMPLE_RATE)
+        if speed and abs(float(speed) - 1.0) > 0.01:
+            audio = audio_utils.stretch(audio, SAMPLE_RATE, float(speed))
+        try:
+            rms = getattr(self._load_prompt(prompt_path), "ref_rms", None)
+        except Exception:  # loudness is cosmetic: never fail a sentence for it
+            rms = None
+        return mb.post_process(audio, rms)
 
 
 def _atomic_write(path: Path, writer) -> None:

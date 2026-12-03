@@ -42,6 +42,47 @@ def main() -> None:
     reply(event="started", ok=True, torch=getattr(torch, "__version__", "?"))
 
     model, device = None, "cpu"
+    # The voice clip is the same for every sentence of an episode, but VoxCPM.generate()
+    # decodes and VAE-encodes it again (twice: as prompt and as reference) on each call.
+    # Keep the encoded clip per (clip, transcript) and reuse it. The cache is only read
+    # by generation (voxcpm 2.0.3), so sharing it between sentences is safe.
+    prompt_caches = {}
+
+    def prompt_cache(req):
+        import os
+
+        ref, pa, pt = req["ref_audio"], req.get("prompt_audio"), req.get("prompt_text")
+        if not (pa and pt):
+            pa = pt = None
+        key = tuple((p, os.path.getmtime(p)) if p else None for p in (ref, pa)) + (pt,)
+        hit = key in prompt_caches
+        if not hit:
+            if len(prompt_caches) >= 16:  # a few voices and mood clips; drop the oldest
+                prompt_caches.pop(next(iter(prompt_caches)))
+            prompt_caches[key] = model.tts_model.build_prompt_cache(
+                prompt_text=pt, prompt_wav_path=pa, reference_wav_path=ref)
+        return prompt_caches[key], hit
+
+    def generate(req, kw):
+        """-> (audio, prompt seconds, cache hit). Falls back to the public API if the
+        private one changes in another voxcpm version."""
+        tm = model.tts_model
+        if not (hasattr(tm, "build_prompt_cache") and hasattr(tm, "_generate_with_prompt_cache")):
+            return np.asarray(model.generate(**kw), dtype=np.float32).reshape(-1), 0.0, False
+        t = time.time()
+        cache, hit = prompt_cache(req)
+        took = time.time() - t
+        text = " ".join(req["text"].split())
+        gen = tm._generate_with_prompt_cache(
+            target_text=text, prompt_cache=cache, min_len=2, max_len=4096,
+            inference_timesteps=kw["inference_timesteps"], cfg_value=kw["cfg_value"],
+            retry_badcase=True, retry_badcase_max_times=3, retry_badcase_ratio_threshold=6.0,
+            streaming=False)
+        try:
+            wav, _, _ = next(gen)
+        finally:
+            gen.close()
+        return np.asarray(wav.squeeze(0).float().cpu().numpy(), dtype=np.float32).reshape(-1), took, hit
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -68,10 +109,10 @@ def main() -> None:
                 if req.get("prompt_audio") and req.get("prompt_text"):  # clip + its transcript
                     kw.update(prompt_wav_path=req["prompt_audio"], prompt_text=req["prompt_text"])
                 t = time.time()
-                audio = np.asarray(model.generate(**kw), dtype=np.float32).reshape(-1)
+                audio, prompt_s, hit = generate(req, kw)
                 np.save(req["out"], audio)
                 reply(id=rid, ok=True, samples=int(audio.size), sample_rate=int(model.tts_model.sample_rate),
-                      seconds=round(time.time() - t, 2))
+                      seconds=round(time.time() - t, 2), prompt_seconds=round(prompt_s, 2), prompt_cached=hit)
             elif cmd == "ping":
                 reply(id=rid, ok=True)
             elif cmd == "quit":

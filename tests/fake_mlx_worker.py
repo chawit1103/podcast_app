@@ -26,6 +26,8 @@ def main():
         if log:
             with open(log, "a", encoding="utf-8") as f:
                 rec = dict(req)
+                if req.get("cmd") == "load":  # which worker / number format the Engine asked for
+                    rec["dtype_env"] = os.environ.get("VOXCPM_MPS_DTYPE")
                 if req.get("cmd") == "synth":
                     rec["ref_shape"] = list(np.load(req["ref_tokens"]).shape)
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")

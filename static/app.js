@@ -111,7 +111,8 @@ function renderBackend(s) {
   const vox = sel.querySelector('option[value="voxcpm2"]');
   if (vox) {
     vox.disabled = !(s.backends && s.backends.voxcpm2);
-    vox.title = vox.disabled ? (s.backends?.voxcpm2_hint || "VoxCPM2 ใช้ไม่ได้") : "VoxCPM2: โมเดลอีกตัว เสียงต่างจาก OmniVoice";
+    vox.title = vox.disabled ? (s.backends?.voxcpm2_hint || "VoxCPM2 ใช้ไม่ได้") : "VoxCPM2: โมเดลอีกตัว เสียงต่างจาก OmniVoice" + (s.backends?.voxcpm2_impl === "pytorch" ? " · ตัวต้นฉบับ (PyTorch) ช้ากว่า OmniVoice MLX ราว 2 เท่า" : " · ตัว MLX (เสียงอาจเป็นคลื่น ติดตั้งตัวต้นฉบับด้วย setup_voxcpm2_pt.command)");
+    vox.textContent = s.backends?.voxcpm2_impl === "pytorch" ? "VoxCPM2 (ตัวต้นฉบับ)" : "VoxCPM2 (MLX ทดลอง)";
   }
   const cur = sel.querySelector(`option[value="${sel.value}"]`);
   sel.title = cur && cur.disabled ? (cur.title || s.backends?.mlx_hint || "ใช้ไม่ได้") : "ตัวประมวลผลเสียง";
@@ -123,7 +124,7 @@ $("#backend").onchange = async e => {
     await api("/api/engine/backend", { json: { backend: want } });
     const names = { torch: "PyTorch", mlx: "MLX", voxcpm2: "VoxCPM2" };
     toast(`เปลี่ยนเป็น ${names[want] || want} กำลังโหลดโมเดล…` +
-      (want === "voxcpm2" ? " (ครั้งแรกดาวน์โหลดราว 3.2 GB) ประโยคที่ทำด้วย OmniVoice จะขึ้นว่าต้องสร้างใหม่" : ""));
+      (want === "voxcpm2" ? " (ครั้งแรกอาจดาวน์โหลดโมเดล 3–5 GB) ประโยคที่ทำด้วย OmniVoice หรือ VoxCPM2 ตัว MLX จะขึ้นว่าต้องสร้างใหม่" : ""));
   } catch (err) {
     toast(err.message, true);
   }

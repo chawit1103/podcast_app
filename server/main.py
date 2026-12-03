@@ -278,6 +278,8 @@ def render_key(seg: dict, p: dict, voice: Optional[dict] = None) -> str:
         raw += f'|{s.get("stretch_method") or "psola"}'
     if vox:  # a different model: its audio never counts as OmniVoice's (or back)
         raw += "|voxcpm2+text"  # +text: clones with the clip's transcript (older audio: clip only)
+        if engine.vox_impl == "pytorch":  # the original model: audio from the MLX port is stale (it sounded wavy)
+            raw += "+pt"
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 

@@ -40,7 +40,9 @@ def vox_env(monkeypatch, tmp_path):
     monkeypatch.setenv("PODCAST_DATA_DIR", str(tmp_path / "data"))
     log = tmp_path / "worker.jsonl"
     monkeypatch.setenv("FAKE_MLX_LOG", str(log))
-    for k in ("FAKE_MLX_FAIL_LOAD", "FAKE_MLX_EXIT_ON_SYNTH", "OMNIVOICE_VOXCPM_MODEL", "PODCAST_VOXCPM_CFG"):
+    monkeypatch.setenv("PODCAST_VOXCPM_IMPL", "mlx")  # these tests: the MLX port, even where .vox-venv exists
+    for k in ("FAKE_MLX_FAIL_LOAD", "FAKE_MLX_EXIT_ON_SYNTH", "OMNIVOICE_VOXCPM_MODEL", "PODCAST_VOXCPM_CFG",
+              "PODCAST_VOX_PYTHON", "PODCAST_VOX_WORKER", "PODCAST_VOXCPM_DTYPE", "OMNIVOICE_VOXCPM_PT_MODEL"):
         monkeypatch.delenv(k, raising=False)
     fakes.reset()
     import engine as engine_module
@@ -229,3 +231,55 @@ def test_sound_tag_alone_gives_short_silence(vox_env):
     before = len(_requests(vox_env.log, "synth_vox"))
     audio = e.synthesize("[laughter]", p)
     assert len(_requests(vox_env.log, "synth_vox")) == before and len(audio) == int(0.3 * 24000)
+
+
+# ---- the original VoxCPM2 (PyTorch) in its own environment: same protocol, another worker
+
+
+@pytest.fixture
+def pt_env(vox_env, monkeypatch):
+    monkeypatch.delenv("PODCAST_VOXCPM_IMPL", raising=False)
+    monkeypatch.setenv("PODCAST_VOX_PYTHON", sys.executable)
+    monkeypatch.setenv("PODCAST_VOX_WORKER", str(HERE / "fake_mlx_worker.py"))
+    monkeypatch.delenv("PODCAST_MLX_PYTHON", raising=False)  # no MLX environment at all
+    return vox_env
+
+
+def test_original_voxcpm_is_used_when_its_environment_exists(pt_env):
+    assert pt_env.mb.voxcpm_impl() == "pytorch" and pt_env.mb.voxcpm_availability() == (True, "")
+    e = _ready(pt_env.make())
+    assert e.state == "ready", e.error
+    assert e.backend == "voxcpm2" and e.vox_impl == "pytorch" and e.device != "mlx"
+    load = _requests(pt_env.log, "load")[0]
+    assert load["model"] == "openbmb/VoxCPM2" and load["dtype_env"] == "float16"
+    p = _voice(pt_env.tmp, meta={"ref_file": "ref.wav", "ref_text": "สวัสดีครับ"})
+    audio = e.synthesize("ทดสอบเสียงภาษาไทย", p, speed=0.8, num_step=32)
+    assert len(audio) > 0
+    req = _requests(pt_env.log, "synth_vox")[-1]
+    assert req["prompt_text"] == "สวัสดีครับ" and req["prompt_audio"] == req["ref_audio"] and req["seed"] == 0
+
+
+def test_original_voxcpm_number_format_and_model_can_be_set(pt_env, monkeypatch):
+    monkeypatch.setenv("PODCAST_VOXCPM_DTYPE", "float32")
+    monkeypatch.setenv("OMNIVOICE_VOXCPM_PT_MODEL", "local/VoxCPM2")
+    _ready(pt_env.make())
+    load = _requests(pt_env.log, "load")[0]
+    assert load["model"] == "local/VoxCPM2" and load["dtype_env"] == "float32"
+    monkeypatch.setenv("PODCAST_VOXCPM_DTYPE", "bogus")
+    assert pt_env.mb.voxcpm_pt_dtype() == "float16"
+
+
+def test_mlx_port_can_still_be_forced(pt_env, monkeypatch):
+    monkeypatch.setenv("PODCAST_VOXCPM_IMPL", "mlx")
+    monkeypatch.setenv("PODCAST_MLX_PYTHON", sys.executable)
+    monkeypatch.setenv("PODCAST_MLX_WORKER", str(HERE / "fake_mlx_worker.py"))
+    e = _ready(pt_env.make())
+    assert e.vox_impl == "mlx" and e.device == "mlx"
+    assert _requests(pt_env.log, "load")[0]["model"] == "mlx-community/VoxCPM2-8bit"
+
+
+def test_missing_original_environment_says_how_to_install(pt_env, monkeypatch):
+    monkeypatch.setenv("PODCAST_VOXCPM_IMPL", "pytorch")
+    monkeypatch.setenv("PODCAST_VOX_PYTHON", str(pt_env.tmp / "nope" / "python"))
+    ok, why = pt_env.mb.voxcpm_availability()
+    assert not ok and "setup_voxcpm2_pt" in why

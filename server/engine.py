@@ -12,6 +12,11 @@ Environment:
   OMNIVOICE_BACKEND     torch (default), mlx or voxcpm2; the app also remembers the choice
   OMNIVOICE_MLX_MODEL   MLX weights (default mlx-community/OmniVoice-bf16)
   OMNIVOICE_VOXCPM_MODEL VoxCPM2 MLX weights (default mlx-community/VoxCPM2-8bit)
+  OMNIVOICE_VOXCPM_PT_MODEL  original VoxCPM2 weights (default openbmb/VoxCPM2)
+  PODCAST_VOX_PYTHON    Python of the original-VoxCPM2 environment (default podcast_app/.vox-venv);
+                        when it exists the voxcpm2 backend runs the original instead of the MLX port
+  PODCAST_VOXCPM_IMPL   mlx | pytorch: force one of the two
+  PODCAST_VOXCPM_DTYPE  float16 (default, ~5x faster on MPS) | float32
   PODCAST_VOXCPM_CFG    VoxCPM2 guidance strength (default 2.0, minimum 2.0)
   PODCAST_MLX_PYTHON    Python of the MLX environment (default podcast_app/.mlx-venv)
   PODCAST_LOCK_TIMEOUT  seconds an interactive request (preview, new voice) waits
@@ -136,6 +141,8 @@ class Engine:
         self.backend = backend if backend in BACKENDS else "torch"
         self.mlx_model = os.environ.get("OMNIVOICE_MLX_MODEL") or "mlx-community/OmniVoice-bf16"
         self.voxcpm_model = os.environ.get("OMNIVOICE_VOXCPM_MODEL") or "mlx-community/VoxCPM2-8bit"
+        self.voxcpm_pt_model = os.environ.get("OMNIVOICE_VOXCPM_PT_MODEL") or "openbmb/VoxCPM2"
+        self._vox_impl: Optional[str] = None  # "mlx" | "pytorch" once a VoxCPM2 worker is loaded
         data_dir = Path(os.environ.get("PODCAST_DATA_DIR") or APP_DIR / "data")
         self.work_dir = data_dir / "cache" / "mlx"
         self.mlx_log = data_dir / "logs" / "mlx_worker.log"
@@ -206,7 +213,15 @@ class Engine:
             import omnivoice  # noqa: F401  Core helpers (length, post-processing) are needed too
 
             worker = mlx_backend.MlxWorker(self.mlx_log)
-            info = worker.start(self.voxcpm_model if self.backend == "voxcpm2" else self.mlx_model)
+            impl = mlx_backend.voxcpm_impl() if self.backend == "voxcpm2" else None
+            if impl == "pytorch":  # the original VoxCPM2 in its own environment, same line protocol
+                py = mlx_backend.vox_pt_python()
+                if py is None:
+                    raise RuntimeError(mlx_backend.voxcpm_availability()[1])
+                info = worker.start(self.voxcpm_pt_model, python=py, script=mlx_backend.vox_pt_worker_script(),
+                                    extra_env={"VOXCPM_MPS_DTYPE": mlx_backend.voxcpm_pt_dtype()})
+            else:
+                info = worker.start(self.voxcpm_model if self.backend == "voxcpm2" else self.mlx_model)
         except Exception as e:
             log.exception("MLX backend failed to start")
             with self._state_lock:
@@ -217,10 +232,11 @@ class Engine:
             if self._mlx is not None:
                 self._mlx.stop()
             self._mlx = worker
-            self.device = "mlx"
+            self._vox_impl = impl
+            self.device = info.get("device") or "pytorch" if impl == "pytorch" else "mlx"
             self._prompt_cache.clear()
             self.state = "ready"
-        log.info("MLX model ready (%ss)", info.get("seconds"))
+        log.info("%s model ready (%ss)", "VoxCPM2 (PyTorch)" if impl == "pytorch" else "MLX", info.get("seconds"))
 
     # --------------------------------------------------------------- backend
     def backends(self) -> dict:
@@ -228,7 +244,17 @@ class Engine:
 
         ok, why = mlx_backend.availability()
         vok, vwhy = mlx_backend.voxcpm_availability()
-        return {"torch": True, "mlx": ok, "mlx_hint": why, "voxcpm2": vok, "voxcpm2_hint": vwhy}
+        return {"torch": True, "mlx": ok, "mlx_hint": why, "voxcpm2": vok, "voxcpm2_hint": vwhy,
+                "voxcpm2_impl": mlx_backend.voxcpm_impl()}
+
+    @property
+    def vox_impl(self) -> str:
+        """The VoxCPM2 in use (or the one that would load): "pytorch" (original) or "mlx" (port)."""
+        if self._vox_impl:
+            return self._vox_impl
+        import mlx_backend
+
+        return mlx_backend.voxcpm_impl()
 
     def set_backend(self, name: str) -> bool:
         """Switch between PyTorch and MLX; reloads in the background. True if it changed."""
@@ -263,6 +289,7 @@ class Engine:
         if self._mlx is not None:
             self._mlx.stop()
             self._mlx = None
+        self._vox_impl = None
         self._release_torch()
         self._prompt_cache.clear()
 
@@ -467,7 +494,8 @@ class Engine:
                  "prompt_audio": str(ref_wav) if ref_text else None, "prompt_text": ref_text or None,
                  "inference_timesteps": mb.voxcpm_steps(num_step), "cfg_value": cfg,
                  "seed": 1000 + variant if variant else 0, "out": str(out_file)},
-                timeout=max(180.0, 3.0 * len(text)),
+                # the original on MPS: about 2x real time in float16, up to 27x in float32
+                timeout=max(180.0, 3.0 * len(text)) * (4 if self._vox_impl == "pytorch" else 1),
             )
         except mb.WorkerError as e:
             with self._state_lock:

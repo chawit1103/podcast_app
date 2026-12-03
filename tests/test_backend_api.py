@@ -91,6 +91,11 @@ def test_voxcpm_audio_is_tracked_apart_from_omnivoice(app, monkeypatch):
     vox = main.render_key(seg, p, None)
     assert vox != omni
     assert main._legacy_key(seg, p, None) is None  # old OmniVoice audio never counts as VoxCPM2's
+    # audio from the MLX port never counts as the original VoxCPM2's (the port sounded wavy)
+    monkeypatch.setattr(main.engine, "_vox_impl", "mlx")
+    port = main.render_key(seg, p, None)
+    monkeypatch.setattr(main.engine, "_vox_impl", "pytorch")
+    assert main.render_key(seg, p, None) not in (port, omni)
     monkeypatch.setattr(main.engine, "backend", "mlx")
     assert main.render_key(seg, p, None) == omni  # PyTorch and MLX OmniVoice share audio, as before
 

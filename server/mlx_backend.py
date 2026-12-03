@@ -33,6 +33,13 @@ APP_DIR = Path(__file__).resolve().parents[1]
 WORKER = Path(__file__).resolve().parent / "mlx_worker.py"
 DEFAULT_MODEL = "mlx-community/OmniVoice-bf16"
 VOXCPM_MODEL = "mlx-community/VoxCPM2-8bit"  # 3.2 GB, Apache-2.0; only the LM is 8-bit
+# The original VoxCPM2 (PyTorch, what the Playground runs). On 2026-11-15 the user heard the
+# mlx-audio port as wavy and the original as good, with the same clip, text and seed; on MPS
+# float16 was 5x faster than float32 (RTF 2.0 vs 9-27 on a MacBook Air M4) and its audio
+# was within 1 dB log-spectral distance of float32 (less than 10 -> 6 diffusion steps changes).
+VOX_PT_WORKER = Path(__file__).resolve().parent / "vox_pt_worker.py"
+VOXCPM_PT_MODEL = "openbmb/VoxCPM2"
+VOXCPM_PT_DTYPE = "float16"
 # VoxCPM2 "quality" steps (diffusion timesteps) for the app's 32 / 24 / 16 setting
 VOXCPM_STEPS = {32: 10, 24: 8, 16: 6}
 FRAME_RATE = 25  # audio tokens per second (24 kHz / hop 960) in Core and in mlx-audio
@@ -63,8 +70,39 @@ def availability() -> tuple[bool, str]:
     return True, ""
 
 
+def vox_pt_python() -> Optional[Path]:
+    """Python of the original-VoxCPM2 environment: PODCAST_VOX_PYTHON, else podcast_app/.vox-venv
+    (setup_voxcpm2_pt.command)."""
+    forced = os.environ.get("PODCAST_VOX_PYTHON")
+    c = Path(forced) if forced else APP_DIR / ".vox-venv" / "bin" / "python"
+    return c if c.is_file() else None
+
+
+def vox_pt_worker_script() -> Path:
+    return Path(os.environ.get("PODCAST_VOX_WORKER") or VOX_PT_WORKER)
+
+
+def voxcpm_impl() -> str:
+    """Which VoxCPM2 the app runs: "pytorch" (the original) when its environment is installed,
+    else "mlx" (the mlx-audio port). PODCAST_VOXCPM_IMPL=mlx|pytorch forces one."""
+    forced = (os.environ.get("PODCAST_VOXCPM_IMPL") or "").strip().lower()
+    if forced in ("mlx", "pytorch"):
+        return forced
+    return "pytorch" if vox_pt_python() is not None and vox_pt_worker_script().is_file() else "mlx"
+
+
+def voxcpm_pt_dtype() -> str:
+    d = (os.environ.get("PODCAST_VOXCPM_DTYPE") or VOXCPM_PT_DTYPE).strip().lower()
+    return d if d in ("float16", "float32") else VOXCPM_PT_DTYPE
+
+
 def voxcpm_availability() -> tuple[bool, str]:
-    """VoxCPM2 runs in the same MLX environment; it needs mlx-audio with the voxcpm2 model."""
+    """VoxCPM2 runs either as the original (PyTorch, its own environment) or in the MLX
+    environment, which then needs mlx-audio with the voxcpm2 model."""
+    if voxcpm_impl() == "pytorch":
+        if vox_pt_python() is None:
+            return False, "ยังไม่ได้ติดตั้ง VoxCPM2 ตัวต้นฉบับ — ดับเบิลคลิก podcast_app/setup_voxcpm2_pt.command"
+        return True, ""
     ok, why = availability()
     if not ok:
         return ok, why
@@ -197,15 +235,17 @@ class MlxWorker:
     def alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
-    def start(self, model: str, timeout: float = 900) -> dict:
-        py = mlx_python()
+    def start(self, model: str, timeout: float = 900, python: Optional[Path] = None,
+              script: Optional[Path] = None, extra_env: Optional[dict] = None) -> dict:
+        """python / script: another worker speaking the same protocol (vox_pt_worker.py)."""
+        py = python or mlx_python()
         if py is None:
             raise WorkerError(availability()[1])
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         logf = self.log_path.open("a", encoding="utf-8")
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", **(extra_env or {}))
         self.proc = subprocess.Popen(
-            [str(py), "-u", str(worker_script())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [str(py), "-u", str(script or worker_script())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=logf, text=True, encoding="utf-8", bufsize=1, env=env, cwd=str(APP_DIR),
         )
         logf.close()  # the child keeps its own handle

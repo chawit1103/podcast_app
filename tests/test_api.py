@@ -257,7 +257,8 @@ def test_voice_tag_reads_with_another_voice_and_its_moods(app_env, monkeypatch):
 
     used = []
     real = main.engine.synthesize
-    monkeypatch.setattr(main.engine, "synthesize", lambda text, prompt, *a, **k: used.append((text, str(prompt))) or real(text, prompt, *a, **k))
+    # paths compared with "/" on every OS (Windows uses "\\")
+    monkeypatch.setattr(main.engine, "synthesize", lambda text, prompt, *a, **k: used.append((text, Path(prompt).as_posix())) or real(text, prompt, *a, **k))
     client.post(f"/api/projects/{p['id']}/generate", json={"mode": "missing"})
     _wait(lambda: (client.get(f"/api/projects/{p['id']}").json()["job"] or {}).get("state") == "finished", 30)
     by_text = dict(used)

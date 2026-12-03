@@ -1493,26 +1493,37 @@ $("#btn-wordcheck").onclick = async () => {
   btn.disabled = true; btn.textContent = "กำลังตรวจ…";
   try {
     const r = await api(`/api/projects/${state.project.id}/word-check`, { method: "POST" });
-    renderWordCheck(r.items);
+    renderWordCheck(r.items, r);
   } catch (e) { toast(e.message, true); }
   finally { btn.disabled = false; btn.textContent = "ตรวจคำอ่าน"; }
 };
-function renderWordCheck(items) {
+function renderWordCheck(items, info = {}) {
   const box = $("#wordcheck-result");
   const head = `<div class="col-head"><h2>คำที่ควรเช็กก่อนสร้างเสียง (${items.length})</h2><button class="icon-btn" id="wc-close" title="ปิด">✕</button></div>`;
-  if (!items.length) {
-    box.innerHTML = head + `<p class="muted">ไม่พบคำแปลก ๆ ทุกคำอยู่ในคลังคำภาษาไทย หรือมีในพจนานุกรมแล้ว</p>`;
-  } else {
-    box.innerHTML = head + `<p class="muted small">คำเหล่านี้ไม่อยู่ในคลังคำของ PyThaiTTS / PyThaiNLP มักเป็นชื่อเฉพาะ คำทับศัพท์ หรือคำที่สะกดผิด ช่อง “ระบบเดา” คือการแยกพยางค์ตามกฎการสะกด ถ้าเดาผิดแปลว่าโมเดลก็มีโอกาสอ่านผิด ใส่คำอ่านแล้วกด “ฟัง” (เสียงร่าง) หรือ “เพิ่ม” ลงพจนานุกรม</p>
-      <table><thead><tr><th>คำ</th><th>พบ</th><th>ระบบเดา</th><th>ตัวอย่าง</th><th>ให้อ่านว่า</th><th></th></tr></thead><tbody>
-      ${items.map((it, i) => `<tr data-i="${i}">
-        <td><b>${esc(it.word)}</b></td>
+  // which of the two checks ran (each is an optional install)
+  const off = [info.words, info.names].filter(x => x && !x.available && x.reason)
+    .map(x => `<p class="muted small wc-off">ⓘ ${esc(x.reason)}</p>`).join("");
+  const row = (it, i) => `<tr data-i="${i}">
+        <td>${it.kind === "name"
+    ? `<input class="wc-word" value="${esc(it.word)}" title="แก้ได้ ถ้าขอบของชื่อเกินหรือขาด คำในช่องนี้คือคำที่จะเพิ่มลงพจนานุกรม"><br><span class="wc-label" title="${esc(it.name || it.word)}">${esc(it.label_th)}${it.name && it.name !== it.word ? " · " + esc(it.name) : ""}</span>`
+    : `<b>${esc(it.word)}</b>`}</td>
         <td><span class="wc-jump" data-id="${esc(it.segment_id)}" title="ประโยคที่ ${it.segments.join(", ")}">${it.count}× (ประโยค ${it.first})</span></td>
         <td class="wc-guess">${esc(it.syllables)}<br><span class="muted">${esc(it.roman)}</span></td>
         <td class="ctx">${esc(it.before)}<b>${esc(it.word)}</b>${esc(it.after)}</td>
-        <td><input class="wc-read" placeholder="เช่น ${esc(it.syllables.replace(/ · /g, "-"))}"></td>
+        <td><input class="wc-read" placeholder="${it.syllables ? "เช่น " + esc(it.syllables.replace(/ · /g, "-")) : "คำอ่าน"}"></td>
         <td><button class="btn small wc-listen">ฟัง</button> <button class="btn small primary wc-add">เพิ่ม</button></td>
-      </tr>`).join("")}</tbody></table>`;
+      </tr>`;
+  if (!items.length) {
+    box.innerHTML = head + `<p class="muted">ไม่พบคำแปลก ๆ ทุกคำอยู่ในคลังคำภาษาไทย หรือมีในพจนานุกรมแล้ว</p>` + off;
+  } else {
+    // names made only of ordinary words come last, under their own heading
+    const plain = it => it.kind === "name" && !it.unknown;
+    const cols = `<thead><tr><th>คำ</th><th>พบ</th><th>ระบบเดา</th><th>ตัวอย่าง</th><th>ให้อ่านว่า</th><th></th></tr></thead>`;
+    const rows = pick => items.map((it, i) => pick(it) ? row(it, i) : "").join("");
+    const nPlain = items.filter(plain).length;
+    box.innerHTML = head + `<p class="muted small">คำเหล่านี้ไม่อยู่ในคลังคำของ PyThaiTTS / PyThaiNLP มักเป็นชื่อเฉพาะ คำทับศัพท์ หรือคำที่สะกดผิด ช่อง “ระบบเดา” คือการแยกพยางค์ตามกฎการสะกด ถ้าเดาผิดแปลว่าโมเดลก็มีโอกาสอ่านผิด ใส่คำอ่านแล้วกด “ฟัง” (เสียงร่าง) หรือ “เพิ่ม” ลงพจนานุกรม ชื่อเฉพาะที่อยู่ในช่องแก้ไขได้ ถ้าขอบของชื่อไม่ตรง</p>` + off
+      + (items.length > nPlain ? `<table>${cols}<tbody>${rows(it => !plain(it))}</tbody></table>` : "")
+      + (nPlain ? `<details class="wc-plain"${items.length > nPlain ? "" : " open"}><summary>ชื่อเฉพาะอื่นที่ประกอบจากคำทั่วไป (${nPlain}) มักอ่านถูก ดูเฉพาะชื่อที่ไม่แน่ใจ</summary><table>${cols}<tbody>${rows(plain)}</tbody></table></details>` : "");
   }
   box.classList.remove("hidden");
   box.dataset.items = JSON.stringify(items);
@@ -1526,10 +1537,12 @@ $("#wordcheck-result").addEventListener("click", async e => {
   if (!tr) return;
   const it = JSON.parse(box.dataset.items)[+tr.dataset.i];
   const reading = $(".wc-read", tr).value.trim();
+  const word = ($(".wc-word", tr)?.value ?? it.word).trim();  // a name can be edited before it is added
+  if (!word) return toast("ช่องคำว่างอยู่", true);
   if (e.target.closest(".wc-listen")) {
     if (!(await draftReady())) return;
     const user = (await api("/api/dictionary")).user;
-    const entries = reading ? { ...user, [it.word]: reading } : user;
+    const entries = reading ? { ...user, [word]: reading } : user;
     try {
       const blob = await api("/api/draft/speak", { json: { text: it.before.replace(/^…/, "") + it.word + it.after.replace(/…$/, ""), entries } });
       const a = new Audio(URL.createObjectURL(blob)); a.play();
@@ -1537,8 +1550,8 @@ $("#wordcheck-result").addEventListener("click", async e => {
   } else if (e.target.closest(".wc-add")) {
     if (!reading) return toast("ใส่คำอ่านก่อน", true);
     try {
-      await api("/api/dictionary/add", { json: { word: it.word, reading } });
-      toast(`เพิ่ม “${it.word}” → “${reading}” ในพจนานุกรมแล้ว ประโยคที่มีคำนี้ต้องสร้างเสียงใหม่`);
+      await api("/api/dictionary/add", { json: { word, reading } });
+      toast(`เพิ่ม “${word}” → “${reading}” ในพจนานุกรมแล้ว ประโยคที่มีคำนี้ต้องสร้างเสียงใหม่`);
       tr.remove();
       await reloadProject();
     } catch (err) { toast(err.message, true); }

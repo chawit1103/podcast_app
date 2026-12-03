@@ -1485,6 +1485,7 @@ def text_normalize(body: TextBody):
 # (setup_draft.command); without it they answer 400 with the install hint.
 
 import draft_tts  # noqa: E402
+import name_scan  # noqa: E402
 import word_check  # noqa: E402
 from thai_text import is_ipa_reading  # noqa: E402
 
@@ -1578,12 +1579,29 @@ def project_draft(pid: str):
 
 @app.post("/api/projects/{pid}/word-check")
 def project_word_check(pid: str):
+    """Unknown words (word_check, needs pythaitts) and proper names (name_scan,
+    needs iapp-ai[nlp]). Either one alone is enough; with both, a name replaces
+    the fragments of it that word_check found."""
     ok, why = word_check.availability()
-    if not ok:
+    names_ok, names_why = name_scan.availability()
+    if not ok and not names_ok:
         raise HTTPException(400, why)
     p = load_project(pid)
-    items = word_check.check(p["segments"], user_dictionary())
-    return {"items": items, "segments": len(p["segments"])}
+    d = user_dictionary()
+    items = word_check.check(p["segments"], d) if ok else []
+    names: List[dict] = []
+    if names_ok:
+        try:
+            names = name_scan.scan(p["segments"], d)
+        except Exception as e:  # the word check still answers without the names
+            log.exception("name scan failed")
+            names_ok, names_why = False, f"สแกนชื่อเฉพาะไม่สำเร็จ: {e}"
+        if ok:
+            for it in names:
+                it.update(word_check.guess_reading(it["word"]))
+    return {"items": name_scan.merge(items, names), "segments": len(p["segments"]),
+            "words": {"available": ok, "reason": why},
+            "names": {"available": names_ok, "reason": names_why}}
 
 
 class DictAddBody(BaseModel):

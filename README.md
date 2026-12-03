@@ -1,11 +1,11 @@
 # สตูดิโอเสียง Podcast (OmniVoice ภาษาไทย)
 
-เว็บแอปสำหรับอ่านบท podcast ยาว 20–30 นาทีด้วยเสียงที่โคลนไว้ รันบน Mac ของคุณเอง เปิดผ่านเบราว์เซอร์
+เว็บแอปสำหรับอ่านบท podcast ยาว 20–30 นาทีด้วยเสียงที่โคลนไว้ รันบนเครื่องของคุณเอง (macOS, Windows, Linux) เปิดผ่านเบราว์เซอร์
 
 สรุปฟีเจอร์ทั้งหมดในหน้าเดียว: [FEATURES.md](FEATURES.md) · สัญญาอนุญาต: [Apache-2.0](LICENSE) (โค้ดของแอปเท่านั้น ดู [โมเดลและสัญญาอนุญาต](#โมเดลและสัญญาอนุญาต))
 
 > **English summary** — A local web app (FastAPI + plain JS) for producing long-form **Thai** podcast episodes
-> with a cloned voice on your own Mac. It splits a script into sentences, normalises Thai text (numbers, dates,
+> with a cloned voice on your own computer (macOS, Windows or Linux; Apple Silicon or an NVIDIA GPU recommended). It splits a script into sentences, normalises Thai text (numbers, dates,
 > abbreviations, ไม้ยมก), renders each sentence in the background with [OmniVoice](https://github.com/k2-fsa/OmniVoice)
 > (PyTorch or MLX) or [VoxCPM2](https://github.com/OpenBMB/VoxCPM), and lets you fix and re-render single sentences.
 > It supports ElevenLabs-v4-style audio tags (emotion, pace, pauses, character voices, sound effects),
@@ -15,11 +15,18 @@
 
 ## ติดตั้ง (ครั้งเดียว)
 
-ต้องใช้ Mac ชิป Apple Silicon (M1 ขึ้นไป) และ Python 3.10 ขึ้นไป (ตรวจด้วย `python3 --version`)
-Linux/Windows ที่มี GPU ก็รันได้ด้วย PyTorch แต่สคริปต์ `.command` และตัวประมวลผล MLX ใช้ได้เฉพาะ Mac
+ใช้ได้บน **macOS, Windows และ Linux** · ต้องมี Python 3.10 ขึ้นไป (ตรวจด้วย `python3 --version` หรือ `python --version`) และ git
+
+| ระบบ | ตัวประมวลผลที่ใช้ได้ | หมายเหตุ |
+|---|---|---|
+| Mac ชิป Apple (M1 ขึ้นไป) | OmniVoice (PyTorch / MLX), VoxCPM2 | ดับเบิลคลิกไฟล์ `.command` |
+| Windows + การ์ดจอ NVIDIA | OmniVoice (PyTorch, CUDA), VoxCPM2 | ดับเบิลคลิกไฟล์ `.bat` |
+| Linux + การ์ดจอ NVIDIA | OmniVoice (PyTorch, CUDA), VoxCPM2 (เปิด `torch.compile` ให้เอง) | ใช้ `python podcast.py ...` |
+| เครื่องที่ไม่มีการ์ดจอ | OmniVoice (PyTorch, CPU) | ใช้ได้แต่ช้ามาก |
 
 แอปใช้ OmniVoice Core ผ่าน `pip install -e` และต้องวางไว้ในโฟลเดอร์ `podcast_app/` ข้างใน Core
-เปิด Terminal แล้วรันทีละบรรทัด:
+
+**macOS / Linux** (Terminal):
 
 ```bash
 git clone https://github.com/k2-fsa/OmniVoice.git ~/OmniVoice
@@ -29,27 +36,48 @@ git clone https://github.com/chawit1103/podcast_app.git podcast_app
 echo "/podcast_app/" >> .git/info/exclude   # ให้ git ของ Core มองไม่เห็นโฟลเดอร์แอป
 python3 -m venv .venv
 source .venv/bin/activate
-pip install torch==2.8.0 torchaudio==2.8.0
+pip install torch==2.8.0 torchaudio==2.8.0   # Linux: ได้รุ่น CUDA อยู่แล้ว
 pip install -e .
 pip install -r podcast_app/requirements.txt
 ```
 
+**Windows** (PowerShell):
+
+```powershell
+git clone https://github.com/k2-fsa/OmniVoice.git $HOME\OmniVoice
+cd $HOME\OmniVoice
+git checkout (Invoke-RestMethod https://raw.githubusercontent.com/chawit1103/podcast_app/main/OMNIVOICE_CORE_COMMIT).Trim()
+git clone https://github.com/chawit1103/podcast_app.git podcast_app
+Add-Content .git\info\exclude "/podcast_app/"
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install torch==2.8.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128   # รุ่น CUDA (ไม่มีการ์ดจอ NVIDIA ให้ตัด --index-url ออก)
+pip install -e .
+pip install -r podcast_app\requirements.txt
+```
+
+ถ้า PowerShell ไม่ยอมรัน `Activate.ps1` ให้รัน `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` หนึ่งครั้ง
 ตอนเปิดครั้งแรก ระบบจะดาวน์โหลดโมเดล OmniVoice หลาย GB จาก Hugging Face ต้องรอสักพัก
 
-ส่วนเสริม (ติดตั้งเมื่อต้องการ ดับเบิลคลิกใน Finder): `setup_mlx.command` (เร็วขึ้นบน Mac) ·
-`setup_voxcpm2_pt.command` (โมเดล VoxCPM2) · `setup_draft.command` (ฟังร่างด่วน + ตรวจคำอ่าน) ·
-`setup_names.command` (สแกนชื่อเฉพาะ) · `install_pyworld.command` (เสียงลากแบบ WORLD)
+**ส่วนเสริม** (ติดตั้งเมื่อต้องการ)
+
+| ส่วนเสริม | macOS | Windows | Linux / ทุกระบบ |
+|---|---|---|---|
+| VoxCPM2 (โมเดลเสียงตัวที่สอง ~5 GB) | `setup_voxcpm2_pt.command` | `setup_voxcpm2.bat` | `python podcast_app/podcast.py setup voxcpm2` |
+| ฟังร่างด่วน + ตรวจคำอ่าน | `setup_draft.command` | `setup_draft.bat` | `python podcast_app/podcast.py setup draft` |
+| สแกนชื่อเฉพาะ | `setup_names.command` | `setup_names.bat` | `python podcast_app/podcast.py setup names` |
+| MLX (เร็วขึ้นบน Mac) | `setup_mlx.command` | – | – |
+| เสียงลากแบบ WORLD | `install_pyworld.command` | `pip install pyworld` | `pip install pyworld` |
+
+ดูว่าติดตั้งอะไรแล้วบ้าง: `python podcast_app/podcast.py check`
 
 ## เปิดใช้งาน
 
-ดับเบิลคลิก `podcast_app/start.command` ใน Finder หรือรันใน Terminal:
+- **macOS:** ดับเบิลคลิก `podcast_app/start.command` (ถ้า macOS เตือนว่าไฟล์มาจากผู้พัฒนาที่ไม่รู้จัก ให้คลิกขวาที่ไฟล์ → Open)
+- **Windows:** ดับเบิลคลิก `podcast_app\start.bat` ปิดหน้าต่างดำเพื่อปิดแอป
+- **Linux หรือทุกระบบ:** เปิด venv ของ OmniVoice แล้วรัน `python podcast_app/podcast.py start`
 
-```bash
-cd ~/OmniVoice && source .venv/bin/activate
-python podcast_app/server/main.py
-```
-
-แล้วเปิด http://localhost:7860 (ถ้า macOS เตือนว่าไฟล์มาจากผู้พัฒนาที่ไม่รู้จัก ให้คลิกขวาที่ไฟล์ → Open)
+แอปจะเปิดเบราว์เซอร์ที่ http://localhost:7860 ให้เอง
 
 ## เรื่องและตอน
 
@@ -219,7 +247,7 @@ python podcast_app/server/main.py
 | `HOST` | 127.0.0.1 | ใช้ได้เฉพาะเครื่องนี้ ถ้าตั้ง `0.0.0.0` (ให้เครื่องอื่นในวงแลนเข้า) **ต้องตั้ง `PODCAST_AUTH_TOKEN` ด้วย** ไม่อย่างนั้นแอปจะไม่ยอมเปิด |
 | `PODCAST_AUTH_TOKEN` | – | รหัสอย่างน้อย 16 ตัวอักษร สำหรับใช้ผ่านวงแลน: เครื่องอื่นเปิด `http://<ที่อยู่ Mac>:7860/?token=<รหัส>` หนึ่งครั้ง แล้วระบบจำไว้ 30 วัน |
 | `PODCAST_ALLOWED_HOSTS` | – | ชื่อเครื่องเพิ่มเติมที่ยอมให้เปิดได้ เช่น `studio.local` (คั่นด้วย ,) |
-| `OMNIVOICE_DEVICE` | อัตโนมัติ (`mps` บน Mac) | บังคับใช้ `cpu` / `mps` / `cuda:0` |
+| `OMNIVOICE_DEVICE` | อัตโนมัติ (`cuda:0` ถ้ามีการ์ด NVIDIA, `mps` บน Mac, ไม่งั้น `cpu`) | บังคับใช้ `cpu` / `mps` / `cuda:0` |
 | `OMNIVOICE_DTYPE` | float16 | ตั้งเป็น `float32` ถ้าเสียงบน Mac มีปัญหา |
 | `PODCAST_TTS_MOCK` | – | ตั้งเป็น `1` เพื่อทดสอบหน้าแอปโดยไม่โหลดโมเดล |
 | `OMNIVOICE_ASR_DEVICE` | ตามโมเดลหลัก | ตั้ง `cpu` ให้ Whisper (ถอดเสียงอัตโนมัติ) ไม่กินหน่วยความจำ GPU |
@@ -228,6 +256,13 @@ python podcast_app/server/main.py
 | `PODCAST_MAX_REF_MB` | 50 | ขนาดไฟล์คลิปต้นแบบสูงสุด |
 | `OMNIVOICE_VOXCPM_MODEL` | `mlx-community/VoxCPM2-8bit` | รุ่นโมเดล VoxCPM2 (เช่น `mlx-community/VoxCPM2-bf16` คุณภาพสูงสุดแต่ช้ากว่าราว 2 เท่า) |
 | `PODCAST_VOXCPM_CFG` | 2.0 | ความเข้มของ guidance ของ VoxCPM2 (ต่ำสุด 2.0) |
+| `OMNIVOICE_VOXCPM_PT_MODEL` | `openbmb/VoxCPM2` | รุ่นโมเดล VoxCPM2 ตัวต้นฉบับ (PyTorch) |
+| `PODCAST_VOXCPM_IMPL` | อัตโนมัติ | `pytorch` (ตัวต้นฉบับ) หรือ `mlx` (เฉพาะ Mac) |
+| `PODCAST_VOXCPM_DTYPE` | float16 | รูปแบบตัวเลขบน Mac (`float32` ช้ากว่ามาก) |
+| `PODCAST_VOXCPM_OPTIMIZE` | 1 | การ์ด NVIDIA: เปิด `torch.compile` ให้ VoxCPM2 (ตั้ง `0` เพื่อปิด) |
+| `PODCAST_VOX_PYTHON` | `.vox-venv` | Python ของสภาพแวดล้อม VoxCPM2 |
+| `PODCAST_APP_PYTHON` | `../.venv` | Python ที่ `start.command` / `start.bat` ใช้ |
+| `PODCAST_TEST_VOICE` | เสียงแรกในคลัง | ชื่อเสียงที่สคริปต์ติดตั้ง VoxCPM2 ใช้ทดสอบ |
 
 ## ตัวประมวลผล MLX (เร็วขึ้นราว 2.4 เท่าบน Mac ชิป M)
 

@@ -282,4 +282,4 @@ def test_missing_original_environment_says_how_to_install(pt_env, monkeypatch):
     monkeypatch.setenv("PODCAST_VOXCPM_IMPL", "pytorch")
     monkeypatch.setenv("PODCAST_VOX_PYTHON", str(pt_env.tmp / "nope" / "python"))
     ok, why = pt_env.mb.voxcpm_availability()
-    assert not ok and "setup_voxcpm2_pt" in why
+    assert not ok and pt_env.mb.setup_hint("voxcpm2") in why  # .command / .bat / podcast.py, per OS

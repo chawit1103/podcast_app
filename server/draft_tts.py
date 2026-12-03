@@ -29,7 +29,9 @@ log = logging.getLogger("draft")
 
 MODEL_NAME = "makham_paradee"
 SAMPLE_RATE = 24000  # makham_paradee output rate (same as OmniVoice)
-INSTALL_HINT = "ยังไม่ได้ติดตั้ง PyThaiTTS — ดับเบิลคลิก podcast_app/setup_draft.command ครั้งเดียว แล้วเปิดแอปใหม่"
+from platform_util import setup_hint  # noqa: E402
+
+INSTALL_HINT = "ยังไม่ได้ติดตั้ง PyThaiTTS — " + setup_hint("draft")
 
 _TAG = re.compile(r"\[[^\[\]\n]{1,80}\]")
 # a hyphen between Thai letters = syllable marks from a PyThaiTTS-style reading

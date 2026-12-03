@@ -1,6 +1,6 @@
 # ฟีเจอร์ทั้งหมดของ สตูดิโอเสียง Podcast
 
-เว็บแอปบน Mac สำหรับทำ podcast ภาษาไทยยาว 20–30 นาทีด้วยเสียงที่โคลนไว้ ใช้โมเดล OmniVoice เปิดผ่านเบราว์เซอร์ที่ `http://localhost:7860`
+เว็บแอปสำหรับทำ podcast ภาษาไทยยาว 20–30 นาทีด้วยเสียงที่โคลนไว้ รันบน macOS, Windows และ Linux ใช้โมเดล OmniVoice เปิดผ่านเบราว์เซอร์ที่ `http://localhost:7860`
 รายละเอียดวิธีใช้แต่ละข้ออยู่ใน [README.md](README.md)
 
 ปรับปรุงล่าสุด: 3 ธ.ค. 2569
@@ -82,6 +82,6 @@
 
 ## 12. ความปลอดภัยและการดูแลระบบ
 - ค่าเริ่มต้นเปิดใช้ได้เฉพาะในเครื่องนี้ ถ้าจะเปิดให้เครื่องอื่นในวง LAN ใช้ ต้องตั้ง `PODCAST_AUTH_TOKEN` และรองรับ `PODCAST_ALLOWED_HOSTS`
-- `start.command` สำหรับเปิดแอป · `restart.command` ปิดแอปตัวเก่าแล้วเปิดตัวใหม่ · มีสคริปต์ติดตั้ง MLX, PyThaiTTS, สแกนชื่อเฉพาะ และ pyworld
+- เปิดแอป: `start.command` (macOS) · `start.bat` (Windows) · `python podcast.py start` (ทุกระบบ) · `restart.command` ปิดแอปตัวเก่าแล้วเปิดตัวใหม่ (macOS) · `python podcast.py check` ดูว่าติดตั้งอะไรแล้วบ้าง · มีสคริปต์ติดตั้ง MLX, PyThaiTTS, สแกนชื่อเฉพาะ และ pyworld
 - ข้อมูลทั้งหมด (เสียง บท ไฟล์ export) อยู่ใน `data/` และ **ไม่ถูก commit** ขึ้น git
-- มีชุดทดสอบอัตโนมัติใน `tests/` (รันด้วย `run_tests.sh` ไม่ต้องใช้ GPU) และ CI บน GitHub Actions ที่ pin commit ของ OmniVoice Core ไว้
+- มีชุดทดสอบอัตโนมัติใน `tests/` (รันด้วย `run_tests.sh` ไม่ต้องใช้ GPU) และ CI บน GitHub Actions (Linux, Windows, macOS) ที่ pin commit ของ OmniVoice Core ไว้

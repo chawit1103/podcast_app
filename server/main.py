@@ -136,7 +136,20 @@ def _read_json(path: Path, default=None):
 def _write_json(path: Path, data) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    _replace(tmp, path)
+
+
+def _replace(src: Path, dst: Path, tries: int = 20) -> None:
+    """os.replace, retried briefly: on Windows it fails while another thread or a
+    virus scanner has the target open for a moment."""
+    for i in range(tries):
+        try:
+            src.replace(dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.05)
 
 
 def _safe_id(value: str) -> str:
@@ -1074,7 +1087,7 @@ def tag_sample(key: str, variant: str, q: TagSampleQuery):
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp.wav")
         sf.write(str(tmp), audio, SAMPLE_RATE, subtype="PCM_16")
-        tmp.replace(path)
+        _replace(tmp, path)
     return FileResponse(path, media_type="audio/wav")
 
 
@@ -1484,7 +1497,7 @@ def text_normalize(body: TextBody):
 # seconds so the script can be checked before the slow OmniVoice render.
 # word_check: lists words outside the Thai lexicons (names, loanwords, typos)
 # that are worth a listen or a dictionary entry. Both need pythaitts
-# (setup_draft.command); without it they answer 400 with the install hint.
+# (setup_draft.command / setup_draft.bat / podcast.py setup draft); without it they answer 400 with the hint.
 
 import draft_tts  # noqa: E402
 import name_scan  # noqa: E402
@@ -2434,7 +2447,9 @@ class ExportBody(BaseModel):
 
 
 def _safe_name(title: str) -> str:
-    return re.sub(r'[\\/:*?"<>|]+', "_", title).strip() or "podcast"
+    # Windows: no \\ / : * ? " < > | or control characters, and no trailing dot or space
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", title).strip().rstrip(". ")
+    return name or "podcast"
 
 
 @app.post("/api/projects/{pid}/export")
@@ -2587,6 +2602,6 @@ if __name__ == "__main__":
         print("\n  " + problem + "\n")
         sys.exit(2)
     if auth_token():
-        print("  ใช้รหัสแล้ว: เครื่องอื่นเปิด http://<ที่อยู่ Mac>:%d/?token=<รหัส> หนึ่งครั้ง" % port)
+        print("  ใช้รหัสแล้ว: เครื่องอื่นเปิด http://<ที่อยู่เครื่องนี้>:%d/?token=<รหัส> หนึ่งครั้ง" % port)
     print(f"\n  เปิดเบราว์เซอร์ที่  http://localhost:{port}\n")
     uvicorn.run(app, host=host, port=port, log_level="warning")

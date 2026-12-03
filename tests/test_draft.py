@@ -109,7 +109,9 @@ def test_draft_unavailable_says_how_to_install(env, monkeypatch):
     monkeypatch.setattr(main.draft_tts, "availability", lambda: (False, main.draft_tts.INSTALL_HINT))
     p = _project(client)
     r = client.post(f"/api/projects/{p['id']}/draft")
-    assert r.status_code == 400 and "setup_draft.command" in r.json()["detail"]
+    from platform_util import setup_hint
+
+    assert r.status_code == 400 and setup_hint("draft") in r.json()["detail"]  # worded for this OS
     assert client.get("/api/draft/status").json()["available"] is False
 
 

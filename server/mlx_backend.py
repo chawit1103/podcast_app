@@ -27,6 +27,8 @@ from typing import Optional
 
 import numpy as np
 
+from platform_util import IS_MAC, setup_hint, venv_python
+
 log = logging.getLogger("mlx")
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -49,11 +51,9 @@ SAMPLE_RATE = 24000
 def mlx_python() -> Optional[Path]:
     """Python of the MLX environment: PODCAST_MLX_PYTHON, else podcast_app/.mlx-venv."""
     forced = os.environ.get("PODCAST_MLX_PYTHON")
-    candidates = [Path(forced)] if forced else [APP_DIR / ".mlx-venv" / "bin" / "python"]
-    for c in candidates:
-        if c.is_file():
-            return c
-    return None
+    if forced:
+        return Path(forced) if Path(forced).is_file() else None
+    return venv_python(APP_DIR / ".mlx-venv")
 
 
 def worker_script() -> Path:
@@ -64,7 +64,7 @@ def availability() -> tuple[bool, str]:
     if sys.platform != "darwin" and not os.environ.get("PODCAST_MLX_PYTHON"):
         return False, "MLX ใช้ได้เฉพาะ Mac ที่ใช้ชิป Apple Silicon"
     if mlx_python() is None:
-        return False, "ยังไม่ได้ติดตั้ง MLX — ดับเบิลคลิก podcast_app/setup_mlx.command ครั้งเดียว"
+        return False, "ยังไม่ได้ติดตั้ง MLX — " + setup_hint("mlx")
     if not worker_script().is_file():
         return False, f"ไม่พบ {worker_script().name}"
     return True, ""
@@ -72,10 +72,11 @@ def availability() -> tuple[bool, str]:
 
 def vox_pt_python() -> Optional[Path]:
     """Python of the original-VoxCPM2 environment: PODCAST_VOX_PYTHON, else podcast_app/.vox-venv
-    (setup_voxcpm2_pt.command)."""
+    (made by setup_voxcpm2_pt.command, setup_voxcpm2.bat or `podcast.py setup voxcpm2`)."""
     forced = os.environ.get("PODCAST_VOX_PYTHON")
-    c = Path(forced) if forced else APP_DIR / ".vox-venv" / "bin" / "python"
-    return c if c.is_file() else None
+    if forced:
+        return Path(forced) if Path(forced).is_file() else None
+    return venv_python(APP_DIR / ".vox-venv")
 
 
 def vox_pt_worker_script() -> Path:
@@ -83,11 +84,14 @@ def vox_pt_worker_script() -> Path:
 
 
 def voxcpm_impl() -> str:
-    """Which VoxCPM2 the app runs: "pytorch" (the original) when its environment is installed,
-    else "mlx" (the mlx-audio port). PODCAST_VOXCPM_IMPL=mlx|pytorch forces one."""
+    """Which VoxCPM2 the app runs: "pytorch" (the original) when its environment is installed
+    or the machine is not a Mac (MLX needs Apple Silicon), else "mlx" (the mlx-audio port).
+    PODCAST_VOXCPM_IMPL=mlx|pytorch forces one."""
     forced = (os.environ.get("PODCAST_VOXCPM_IMPL") or "").strip().lower()
     if forced in ("mlx", "pytorch"):
         return forced
+    if not IS_MAC:
+        return "pytorch"
     return "pytorch" if vox_pt_python() is not None and vox_pt_worker_script().is_file() else "mlx"
 
 
@@ -101,7 +105,7 @@ def voxcpm_availability() -> tuple[bool, str]:
     environment, which then needs mlx-audio with the voxcpm2 model."""
     if voxcpm_impl() == "pytorch":
         if vox_pt_python() is None:
-            return False, "ยังไม่ได้ติดตั้ง VoxCPM2 ตัวต้นฉบับ — ดับเบิลคลิก podcast_app/setup_voxcpm2_pt.command"
+            return False, "ยังไม่ได้ติดตั้ง VoxCPM2 — " + setup_hint("voxcpm2")
         return True, ""
     ok, why = availability()
     if not ok:
@@ -243,7 +247,8 @@ class MlxWorker:
             raise WorkerError(availability()[1])
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         logf = self.log_path.open("a", encoding="utf-8")
-        env = dict(os.environ, PYTHONUNBUFFERED="1", **(extra_env or {}))
+        # UTF-8 pipes on every system: Windows would otherwise use the ANSI code page for Thai text
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONUTF8="1", PYTHONIOENCODING="utf-8", **(extra_env or {}))
         self.proc = subprocess.Popen(
             [str(py), "-u", str(script or worker_script())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=logf, text=True, encoding="utf-8", bufsize=1, env=env, cwd=str(APP_DIR),

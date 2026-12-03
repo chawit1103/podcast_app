@@ -23,6 +23,11 @@ import traceback
 
 
 def main() -> None:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):  # Thai text in JSON lines: UTF-8 on every OS
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     import numpy as np
 
     out = sys.stdout

@@ -27,8 +27,9 @@ from collections import OrderedDict
 from typing import Dict, Iterable, List, Optional, Set
 
 LABELS = {"PERSON": "บุคคล", "LOCATION": "สถานที่", "ORGANIZATION": "องค์กร", "FACILITY": "สิ่งก่อสร้าง"}
-INSTALL_HINT = ("ยังไม่ได้ติดตั้งตัวสแกนชื่อเฉพาะ (OpenThai NLP Core) "
-                "ดับเบิลคลิก setup_names.command ในโฟลเดอร์ podcast_app แล้วเปิดแอปใหม่")
+from platform_util import setup_hint  # noqa: E402
+
+INSTALL_HINT = "ยังไม่ได้ติดตั้งตัวสแกนชื่อเฉพาะ (OpenThai NLP Core) — " + setup_hint("names")
 MIN_LEN = 3
 CONTEXT = 18  # characters shown on each side (same as word_check)
 PLAIN_MAX_WORDS = 2  # a name of this many ordinary words or fewer is not listed (รัฐบาลไทย, สนามบินอุบล)

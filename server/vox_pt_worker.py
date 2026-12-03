@@ -19,12 +19,18 @@ Replies:   {"id", "ok": true, ...} | {"id", "ok": false, "error": "..."}
 """
 
 import json
+import os
 import sys
 import time
 import traceback
 
 
 def main() -> None:
+    for stream in (sys.stdin, sys.stdout, sys.stderr):  # Thai text in JSON lines: UTF-8 on every OS
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     out = sys.stdout
     sys.stdout = sys.stderr  # anything a library prints goes to the log, never into the protocol
 
@@ -49,8 +55,6 @@ def main() -> None:
     prompt_caches = {}
 
     def prompt_cache(req):
-        import os
-
         ref, pa, pt = req["ref_audio"], req.get("prompt_audio"), req.get("prompt_text")
         if not (pa and pt):
             pa = pt = None
@@ -94,8 +98,12 @@ def main() -> None:
             if cmd == "load":
                 t = time.time()
                 device = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
-                model = VoxCPM.from_pretrained(req["model"], load_denoiser=False, optimize=False, device=device)
-                reply(id=rid, ok=True, seconds=round(time.time() - t, 1), device=f"{device} (PyTorch)",
+                # torch.compile works on NVIDIA GPUs only (voxcpm checks, and falls back if it fails);
+                # PODCAST_VOXCPM_OPTIMIZE=0 turns it off
+                optimize = device == "cuda" and os.environ.get("PODCAST_VOXCPM_OPTIMIZE", "1") != "0"
+                model = VoxCPM.from_pretrained(req["model"], load_denoiser=False, optimize=optimize, device=device)
+                reply(id=rid, ok=True, seconds=round(time.time() - t, 1),
+                      device=f"{device} (PyTorch{', compiled' if optimize else ''})",
                       sample_rate=int(model.tts_model.sample_rate))
             elif cmd == "synth_vox":
                 if model is None:

@@ -1,0 +1,5 @@
+# Windows batch files need CRLF; shell scripts and .command files need LF
+*.bat     text eol=crlf
+*.command text eol=lf
+*.sh      text eol=lf
+*.py      text eol=lf

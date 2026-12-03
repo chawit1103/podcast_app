@@ -10,7 +10,7 @@ each sentence is transcribed and compared with the text the model was given:
   * a word-level diff so the UI can show *which* words differ.
 
 Whisper itself is not perfect on Thai (on correct sentences it measured
-0-9 % CER in _validation/real_results_aroon2.json), so the thresholds leave
+0-9 % CER in a check with real recordings, 2026-11-01), so the thresholds leave
 room for that and the verdict is a hint to listen, not proof of an error.
 
 The model (openai/whisper-large-v3-turbo by default, same one the voice

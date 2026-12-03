@@ -138,7 +138,7 @@ def voice_wav(prompt_path: Path) -> Path:
     cand = folder / Path(name).name
     if cand.is_file():
         return cand
-    for ext in AUDIO_EXTS:  # e.g. Aroon2 was saved as ref.mp3; mlx-audio decodes mp3 too
+    for ext in AUDIO_EXTS:  # e.g. a voice saved as ref.mp3; mlx-audio decodes mp3 too
         found = sorted(folder.glob(f"*{ext}"))
         if found:
             return found[0]
@@ -151,7 +151,7 @@ CLIP_TEXT_MAX_S = 20.0  # Core trims longer clips before transcribing: that text
 def voice_ref_text(prompt_path: Path) -> str:
     """What is said in the clip voice_wav() returns, or "" when it may not match the whole clip.
 
-    VoxCPM2 clones best with the clip *and* its transcript (A/B on 2026-11-15, Aroon2:
+    VoxCPM2 clones best with the clip *and* its transcript (A/B on 2026-11-15 with a male narrator voice:
     pitch jumps 0.017 vs 0.045 without text; the user also heard it as the best).
     Base voice: meta.json next to prompt.pt. Mood clip: the voice's meta.json -> moods[*].dir.
     """

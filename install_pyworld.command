@@ -1,12 +1,13 @@
 #!/bin/bash
 # ดับเบิลคลิกเพื่อติดตั้ง pyworld (ตัวลากเสียงแบบ WORLD) ให้ Python ที่แอปใช้
 # ใช้เวอร์ชันจาก GitHub ที่แก้ปัญหา pkg_resources แล้ว (ล็อก commit ไว้ ติดตั้งซ้ำได้ผลเหมือนเดิม)
-# ผลบันทึกไว้ที่ podcast_app/_validation/pyworld_install.txt
+# ผลบันทึกไว้ที่ podcast_app/data/logs/pyworld_install.txt
 cd "$(dirname "$0")/.."
 if [ -f .venv/bin/activate ]; then source .venv/bin/activate; fi
 PY=python; command -v python >/dev/null 2>&1 || PY=python3
 REPO="git+https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder.git@f31ad88d543fdaebbda2d0c9a5e4d4f991ae0b6c"
-OUT=podcast_app/_validation/pyworld_install.txt
+OUT=podcast_app/data/logs/pyworld_install.txt
+mkdir -p podcast_app/data/logs
 {
   echo "=== $(date)"
   echo "Python ของแอป: $("$PY" -c 'import sys;print(sys.executable, sys.version.split()[0])')"

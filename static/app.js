@@ -1755,7 +1755,7 @@ function fillPmSelects() {
   const keepT = $("#pm-template").value || pmStore.get("template", "viral");
   $("#pm-template").innerHTML = pm.templates.map(t => `<option value="${esc(t.id)}">${esc(t.title)}${t.modified ? " (แก้ไขแล้ว)" : ""}</option>`).join("");
   $("#pm-template").value = pm.templates.some(t => t.id === keepT) ? keepT : pm.templates[0]?.id;
-  const keepN = $("#pm-narrator").value || pmStore.get("narrator", state.voices.find(v => v.name === "Aroon2")?.id || "");
+  const keepN = $("#pm-narrator").value || pmStore.get("narrator", "");
   const sorted = [...state.voices].sort((a, b) => a.name.localeCompare(b.name));
   $("#pm-narrator").innerHTML = `<option value="">(ไม่ระบุ · ใช้เสียงของตอน)</option>` +
     sorted.map(v => `<option value="${v.id}">${esc(v.name)}${voiceMoods(v).length ? " · " + voiceMoods(v).length + " อารมณ์" : ""}</option>`).join("");

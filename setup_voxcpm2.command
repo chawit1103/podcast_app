@@ -2,8 +2,8 @@
 # ดับเบิลคลิกครั้งเดียวเพื่อเตรียม VoxCPM2 (โมเดลเสียงตัวที่สอง, Apache-2.0)
 # - ใช้สภาพแวดล้อม MLX เดิม (podcast_app/.mlx-venv) ไม่ติดตั้งอะไรใน Python ของแอป
 # - ดาวน์โหลดโมเดล mlx-community/VoxCPM2-8bit (~3.2 GB ครั้งแรก, ข้ามถ้ามีแล้ว)
-# - ทดลองอ่านภาษาไทย 3 ประโยคด้วยเสียง Aroon2 (คลิป + ข้อความในคลิป เหมือนในแอป) แล้วบอกความเร็ว
-#   ไฟล์ผลลัพธ์: podcast_app/_validation/voxcpm2/  (ไม่ขึ้น git)
+# - ทดลองอ่านภาษาไทย 3 ประโยคด้วยเสียงแรกในคลังเสียง หรือเสียงที่ตั้งใน PODCAST_TEST_VOICE (คลิป + ข้อความในคลิป เหมือนในแอป)
+#   แล้วบอกความเร็ว · ไฟล์ผลลัพธ์: podcast_app/data/setup_check/voxcpm2/  (ไม่ขึ้น git)
 # ปิดแอปก่อนรัน (restart.command เปิดใหม่ทีหลัง) เพื่อไม่ให้สองโมเดลแย่ง RAM
 cd "$(dirname "$0")"
 set -e
@@ -15,24 +15,25 @@ if [ ! -d "$(ls -d .mlx-venv/lib/python*/site-packages/mlx_audio/tts/models/voxc
   echo "mlx-audio ยังไม่มี VoxCPM2 — อัปเดต ..."
   .mlx-venv/bin/python -m pip install -q -r requirements-mlx.txt
 fi
-mkdir -p _validation/voxcpm2
+mkdir -p data/setup_check/voxcpm2
 echo "ดาวน์โหลด/โหลดโมเดล VoxCPM2 (ครั้งแรกราว 3.2 GB อาจใช้เวลาหลายนาที) ..."
 .mlx-venv/bin/python - <<'PY'
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 import numpy as np, soundfile as sf
 
 voices = Path("data/voices")
 pick = None
+want = os.environ.get("PODCAST_TEST_VOICE", "").strip().lower()
 for meta in sorted(voices.glob("*/meta.json")):
     m = json.loads(meta.read_text(encoding="utf-8"))
-    if pick is None or m.get("name") == "Aroon2":
+    if pick is None or (want and str(m.get("name", "")).lower() == want):
         pick = (m.get("name"), meta.parent / (m.get("ref_file") or "ref.wav"), (m.get("ref_text") or "").strip())
 if pick is None:
     sys.exit("ไม่พบเสียงในคลังเสียง (data/voices)")
 name, ref, ref_text = pick
 print(f"เสียงที่ใช้ทดสอบ: {name} ({ref})")
-out_dir = Path("_validation/voxcpm2")
+out_dir = Path("data/setup_check/voxcpm2")
 tests = [
     ("1_tone", "เสือใหญ่ไล่ม้าใกล้ไร่ข้าว ไก่ขันเช้าแล้ว แต่เขาก็ยังไม่ยอมตื่น"),
     ("2_royal", "พระเจ้าปราสาททองทรงโปรดให้สร้างพระที่นั่งองค์ใหม่ขึ้นในกรุงศรีอยุธยา"),
@@ -72,5 +73,5 @@ rtf = total_gen / max(total_audio, 0.01)
 print(f"\nเฉลี่ย RTF {rtf:.2f} → ตอนยาว 25 นาทีจะใช้เวลาสร้างราว {25 * rtf:.0f} นาที (ไม่รวมประโยคแรกที่ warm-up)")
 PY
 echo
-echo "✅ ฟังไฟล์ได้ที่ podcast_app/_validation/voxcpm2/ แล้วเปิดแอป เลือก 'VoxCPM2' ที่มุมขวาบน"
-open _validation/voxcpm2 2>/dev/null || true
+echo "✅ ฟังไฟล์ได้ที่ podcast_app/data/setup_check/voxcpm2/ แล้วเปิดแอป เลือก 'VoxCPM2' ที่มุมขวาบน"
+open data/setup_check/voxcpm2 2>/dev/null || true

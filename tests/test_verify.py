@@ -18,7 +18,7 @@ sys.path.insert(0, str(SERVER))
 def test_judge_real_whisper_outputs():
     import verify as v
 
-    # Whisper's usual small slips on a correct sentence (from _validation) -> ok
+    # Whisper's usual small slips on a correct sentence (measured with real recordings) -> ok
     j = v.judge("สถาบันการศึกษาแห่งนี้ เจริญเติบโตอย่างรวดเร็ว จนกระทั่งขยายเป็นวิทยาเขต ถึงแปดวิทยาเขต",
                 "สถาบาลการศึกษาแห่งนี้เจริญเติบโตอย่างรวดเร็วจงระทั่งขยายเป็นวิทยาเขตถึง 8 วิทยาเขต.")
     assert j["verdict"] == "ok" and j["cer"] < 0.1

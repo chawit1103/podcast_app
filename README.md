@@ -2,14 +2,31 @@
 
 เว็บแอปสำหรับอ่านบท podcast ยาว 20–30 นาทีด้วยเสียงที่โคลนไว้ รันบน Mac ของคุณเอง เปิดผ่านเบราว์เซอร์
 
-สรุปฟีเจอร์ทั้งหมดในหน้าเดียว: [FEATURES.md](FEATURES.md)
+สรุปฟีเจอร์ทั้งหมดในหน้าเดียว: [FEATURES.md](FEATURES.md) · สัญญาอนุญาต: [Apache-2.0](LICENSE) (โค้ดของแอปเท่านั้น ดู [โมเดลและสัญญาอนุญาต](#โมเดลและสัญญาอนุญาต))
+
+> **English summary** — A local web app (FastAPI + plain JS) for producing long-form **Thai** podcast episodes
+> with a cloned voice on your own Mac. It splits a script into sentences, normalises Thai text (numbers, dates,
+> abbreviations, ไม้ยมก), renders each sentence in the background with [OmniVoice](https://github.com/k2-fsa/OmniVoice)
+> (PyTorch or MLX) or [VoxCPM2](https://github.com/OpenBMB/VoxCPM), and lets you fix and re-render single sentences.
+> It supports ElevenLabs-v4-style audio tags (emotion, pace, pauses, character voices, sound effects),
+> a pronunciation dictionary, a fast draft read-through, proper-name scanning, optional Whisper checking and
+> podcast-ready export (−16 LUFS). The UI and docs are in Thai. Code is Apache-2.0; the models have their own
+> licences (OmniVoice weights are **non-commercial**). Only clone voices you have permission to use.
 
 ## ติดตั้ง (ครั้งเดียว)
 
+ต้องใช้ Mac ชิป Apple Silicon (M1 ขึ้นไป) และ Python 3.10 ขึ้นไป (ตรวจด้วย `python3 --version`)
+Linux/Windows ที่มี GPU ก็รันได้ด้วย PyTorch แต่สคริปต์ `.command` และตัวประมวลผล MLX ใช้ได้เฉพาะ Mac
+
+แอปใช้ OmniVoice Core ผ่าน `pip install -e` และต้องวางไว้ในโฟลเดอร์ `podcast_app/` ข้างใน Core
 เปิด Terminal แล้วรันทีละบรรทัด:
 
 ```bash
+git clone https://github.com/k2-fsa/OmniVoice.git ~/OmniVoice
 cd ~/OmniVoice
+git checkout "$(curl -fsSL https://raw.githubusercontent.com/chawit1103/podcast_app/main/OMNIVOICE_CORE_COMMIT)"  # commit ที่ทดสอบแล้ว
+git clone https://github.com/chawit1103/podcast_app.git podcast_app
+echo "/podcast_app/" >> .git/info/exclude   # ให้ git ของ Core มองไม่เห็นโฟลเดอร์แอป
 python3 -m venv .venv
 source .venv/bin/activate
 pip install torch==2.8.0 torchaudio==2.8.0
@@ -17,7 +34,11 @@ pip install -e .
 pip install -r podcast_app/requirements.txt
 ```
 
-ต้องใช้ Python 3.10 ขึ้นไป (ตรวจด้วย `python3 --version`) ตอนเปิดครั้งแรก ระบบจะดาวน์โหลดโมเดล OmniVoice หลาย GB จาก HuggingFace ต้องรอสักพัก
+ตอนเปิดครั้งแรก ระบบจะดาวน์โหลดโมเดล OmniVoice หลาย GB จาก Hugging Face ต้องรอสักพัก
+
+ส่วนเสริม (ติดตั้งเมื่อต้องการ ดับเบิลคลิกใน Finder): `setup_mlx.command` (เร็วขึ้นบน Mac) ·
+`setup_voxcpm2_pt.command` (โมเดล VoxCPM2) · `setup_draft.command` (ฟังร่างด่วน + ตรวจคำอ่าน) ·
+`setup_names.command` (สแกนชื่อเฉพาะ) · `install_pyworld.command` (เสียงลากแบบ WORLD)
 
 ## เปิดใช้งาน
 
@@ -230,7 +251,7 @@ python podcast_app/server/main.py
   เสียง float16 ต่างจาก float32 ไม่ถึง 1 dB (log-spectral distance; น้อยกว่าการลดขั้น diffusion 10 → 6 ที่ต่าง 2–3 dB) แต่ยังไม่ได้ยืนยันด้วยการฟัง
   ถ้าฟังแล้วไม่ดี ตั้ง `PODCAST_VOXCPM_DTYPE=float32` · บังคับกลับไปตัว MLX ด้วย `PODCAST_VOXCPM_IMPL=mlx`
   เสียงที่ทำด้วยตัว MLX จะขึ้น "ต้องสร้างใหม่" เมื่อเปลี่ยนมาใช้ตัวต้นฉบับ
-- ตัว MLX (เดิม): ปิดแอป แล้วดับเบิลคลิก `podcast_app/setup_voxcpm2.command` — ใช้ `.mlx-venv` เดิม (ต้องรัน `setup_mlx.command` มาก่อน) ดาวน์โหลด `mlx-community/VoxCPM2-8bit` ราว 3.2 GB แล้วลองอ่าน 3 ประโยคด้วยเสียง Aroon2 พร้อมบอกความเร็ว (ไฟล์อยู่ที่ `_validation/voxcpm2/`)
+- ตัว MLX (เดิม): ปิดแอป แล้วดับเบิลคลิก `podcast_app/setup_voxcpm2.command` — ใช้ `.mlx-venv` เดิม (ต้องรัน `setup_mlx.command` มาก่อน) ดาวน์โหลด `mlx-community/VoxCPM2-8bit` ราว 3.2 GB แล้วลองอ่าน 3 ประโยคด้วยเสียง Aroon2 พร้อมบอกความเร็ว (ไฟล์อยู่ที่ `data/setup_check/voxcpm2/`)
 - **ใช้คลังเสียงเดิม**: VoxCPM2 โคลนจากคลิปต้นฉบับ (`ref.wav`) ของเสียงและของคลิปอารมณ์แต่ละคลิป ไม่ต้องสร้างเสียงใหม่ แท็กอารมณ์ `[excited]` ฯลฯ จึงเลือกคลิปอารมณ์เหมือนเดิม
 - ส่ง **ข้อความที่พูดในคลิป** ไปพร้อมคลิปเสมอ (โหมด "ultimate cloning") — ทดสอบ A/B 15 พ.ย. 2569 กับ Aroon2: ส่งแค่คลิปแล้วเสียงสั่น/เหน่อ ส่งคลิป+ข้อความแล้วเสียงนิ่งและใกล้ต้นฉบับที่สุด (รุ่น bf16 ไม่ได้ดีกว่า 8-bit) · ข้อความถอดอัตโนมัติของคลิปยาวเกิน 20 วิ ไม่ถูกส่ง เพราะเป็นข้อความของคลิปช่วงแรกเท่านั้น · ถ้าเสียงยังเพี้ยน ให้ตรวจว่าข้อความของเสียงในคลังตรงกับที่พูดจริงทุกคำ
 - โมเดลให้เสียง 48 kHz แอปแปลงเป็น 24 kHz ให้เท่ากับประโยคอื่น ตัดช่วงเงียบและปรับความดังด้วยฟังก์ชันเดียวกับ OmniVoice
@@ -320,19 +341,45 @@ Whisper เองก็ฟังภาษาไทยพลาดได้ (ป�
 ## ทดสอบอัตโนมัติ
 
 ```bash
-cd ~/OmniVoice
+cd ~/OmniVoice && source .venv/bin/activate
 python3 -m pip install -r podcast_app/requirements-dev.txt   # ครั้งแรก
 bash podcast_app/run_tests.sh                      # ไม่ต้องใช้โมเดล GPU หรือ key
 ```
 
 ## การพัฒนา: repository และความสัมพันธ์กับ OmniVoice Core
 
-- `podcast_app/` เป็น git repository ของตัวเอง แยกจาก `~/OmniVoice` ซึ่งเป็น clone ของ upstream `k2-fsa/OmniVoice`
-  (ใน `~/OmniVoice/.git/info/exclude` มี `/podcast_app/` เพื่อให้ upstream มองไม่เห็นโฟลเดอร์นี้)
+- `podcast_app/` เป็น git repository ของตัวเอง วางอยู่ข้างใน clone ของ upstream `k2-fsa/OmniVoice`
+  (ใส่ `/podcast_app/` ใน `~/OmniVoice/.git/info/exclude` เพื่อให้ git ของ Core มองไม่เห็นโฟลเดอร์นี้)
 - แอปใช้ Core ผ่าน `pip install -e ~/OmniVoice` (import `omnivoice`) และ `start.command` ใช้ `.venv` ของ `~/OmniVoice` ถ้ามี
-  จึงต้องอยู่ที่ `~/OmniVoice/podcast_app` ต่อไป
+  จึงต้องอยู่ที่ `~/OmniVoice/podcast_app` · ไม่แก้ไฟล์ใน Core
 - commit ของ Core ที่ทดสอบแล้วอยู่ในไฟล์ `OMNIVOICE_CORE_COMMIT` · `tests/test_core_contract.py` ตรวจว่า API ของ Core ที่แอปใช้ยังเหมือนเดิม
   (อ่าน source จาก `OMNIVOICE_CORE_DIR` หรือโฟลเดอร์แม่) — หลัง `git pull` ใน `~/OmniVoice` ให้รันเทสต์ ถ้าผ่านค่อยอัปเดตไฟล์นี้
-- CI: `.github/workflows/tests.yml` ใช้ได้เมื่อ push repo นี้ขึ้น GitHub (checkout Core ตาม commit ที่ pin ไว้)
-- ไม่ commit: `data/` (เสียง บท ไฟล์ export), `*.pt` `*.wav` `*.mp3`, `.env*`, `_validation/`, `_backup_*/` — ดู `.gitignore`
-- ย้อนกลับ: ลบโฟลเดอร์ `podcast_app/.git` และบรรทัด `/podcast_app/` ใน `~/OmniVoice/.git/info/exclude` จะกลับเป็นแบบเดิมทุกอย่าง
+- CI: `.github/workflows/tests.yml` รันเทสต์และ ruff บน GitHub Actions (CPU, `PODCAST_TTS_MOCK=1`, checkout Core ตาม commit ที่ pin ไว้)
+- ไม่ commit: `data/` (เสียง บท ไฟล์ export), `*.pt` `*.wav` `*.mp3`, `.env*`, venv ทุกตัว — ดู `.gitignore`
+- ส่ง issue / pull request ได้ ก่อนส่งให้รัน `bash run_tests.sh` ให้ผ่าน และเขียนเทสต์ให้ฟีเจอร์ใหม่ที่รันได้โดยไม่ต้องใช้โมเดลจริง
+
+## โมเดลและสัญญาอนุญาต
+
+**โค้ดของแอปนี้** เป็น [Apache-2.0](LICENSE) © 2026 Chawit Unyakovit · รายละเอียดส่วนประกอบจากที่อื่นอยู่ใน [NOTICE](NOTICE)
+
+แอปไม่ได้แจกจ่ายโมเดลใด ๆ — ผู้ใช้ดาวน์โหลดเองตอนติดตั้ง และต้องปฏิบัติตามเงื่อนไขของแต่ละโมเดล ตรวจเงื่อนไขล่าสุดจากหน้าโมเดลก่อนใช้งานจริง
+
+| ส่วนประกอบ | ใช้ทำอะไร | สัญญาอนุญาต (ตามที่ผู้พัฒนาระบุ) |
+|---|---|---|
+| [OmniVoice](https://github.com/k2-fsa/OmniVoice) Core | โค้ดโมเดลเสียงหลัก | Apache-2.0 |
+| [k2-fsa/OmniVoice](https://huggingface.co/k2-fsa/OmniVoice) weights | โมเดลเสียงหลัก | ดูหน้าโมเดล (ขณะเขียน: CC-BY-NC, **ห้ามใช้เชิงพาณิชย์**) |
+| [VoxCPM2](https://github.com/OpenBMB/VoxCPM) (`openbmb/VoxCPM2`) | โมเดลเสียงตัวที่สอง | Apache-2.0 |
+| [mlx-audio](https://github.com/Blaizzy/mlx-audio) | รันโมเดลบน MLX | MIT |
+| [PyThaiNLP](https://github.com/PyThaiNLP/pythainlp) | ตัดคำ ตัดประโยค | Apache-2.0 |
+| [PyThaiTTS](https://github.com/PyThaiNLP/PyThaiTTS) (MakHam) | เสียงร่าง ตรวจคำอ่าน | Apache-2.0 (ตรวจเงื่อนไขของโมเดลเสียงแยก) |
+| [OpenThai 2.0 NLP Core Lite](https://huggingface.co/iapp/OpenThai2.0-NLP-Core-Lite) | สแกนชื่อเฉพาะ | CC BY-SA 4.0 (OpenThai / iApp) |
+| [Whisper large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) | ตรวจเสียง (ไม่บังคับ) | MIT |
+
+ถ้าจะเผยแพร่ podcast ที่หารายได้ ให้ใช้โมเดลที่อนุญาตเชิงพาณิชย์ (เช่น VoxCPM2) และตรวจเงื่อนไขด้วยตัวเอง เอกสารนี้ไม่ใช่คำแนะนำทางกฎหมาย
+
+## ใช้อย่างรับผิดชอบ
+
+- โคลนได้เฉพาะเสียงของตัวเอง หรือเสียงที่เจ้าของอนุญาตเป็นลายลักษณ์อักษรแล้ว
+- ห้ามใช้ปลอมเป็นบุคคลอื่น หลอกลวง หรือทำให้ผู้ฟังเข้าใจผิดว่าเป็นเสียงจริงของใคร
+- ควรบอกผู้ฟังว่าเสียงใน podcast สร้างด้วย AI
+- คลิปต้นแบบและ `prompt.pt` เป็นข้อมูลชีวมิติ เก็บไว้ในเครื่อง (`data/voices`) และไม่ส่งขึ้น git

@@ -1,7 +1,7 @@
 #!/bin/bash
 # ดับเบิลคลิกครั้งเดียวเพื่อติดตั้ง VoxCPM2 "ตัวต้นฉบับ" (PyTorch ตัวเดียวกับ Playground) ให้แอปใช้แทนตัว MLX
 # ที่เสียงเป็นคลื่น · ติดตั้งใน podcast_app/.vox-venv แยกจาก Python ของแอป · ปิดแอปก่อนรัน
-# โมเดล openbmb/VoxCPM2 ราว 5 GB (ถ้าเคยรัน _validation/voxcpm2_pt มาแล้วจะไม่โหลดซ้ำ)
+# โมเดล openbmb/VoxCPM2 ราว 5 GB (ดาวน์โหลดครั้งเดียว เก็บใน ~/.cache/huggingface)
 cd "$(dirname "$0")"
 set -e
 PY=""
@@ -19,21 +19,22 @@ if [ ! -x .vox-venv/bin/python ]; then "$PY" -m venv .vox-venv; fi
   huggingface_hub safetensors pydantic tqdm inflect numpy
 echo "ทดสอบผ่าน worker ตัวเดียวกับที่แอปใช้ (float16) ..."
 VOXCPM_MPS_DTYPE=float16 .vox-venv/bin/python - <<'PYEOF'
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 import numpy as np, soundfile as sf
 
+want = os.environ.get("PODCAST_TEST_VOICE", "").strip().lower()  # default: the first voice with a clip and its text
 voice = None
 for meta in sorted(Path("data/voices").glob("*/meta.json")):
     m = json.loads(meta.read_text(encoding="utf-8"))
     clip = meta.parent / (m.get("ref_file") or "ref.wav")
     if clip.is_file() and (m.get("ref_text") or "").strip():
         voice = (m.get("name") or meta.parent.name, clip, m["ref_text"].strip())
-        if "aroon2" in str(m.get("name", "")).lower():
+        if want and str(m.get("name", "")).lower() == want:
             break
 assert voice, "ไม่พบเสียงในคลังเสียง (data/voices) ที่มีคลิปและข้อความ"
 print("เสียงที่ใช้ทดสอบ:", voice[0])
-out_dir = Path("_validation/voxcpm2_pt_app"); out_dir.mkdir(parents=True, exist_ok=True)
+out_dir = Path("data/setup_check/voxcpm2_pt"); out_dir.mkdir(parents=True, exist_ok=True)
 p = subprocess.Popen([sys.executable, "-u", "server/vox_pt_worker.py"], stdin=subprocess.PIPE,
                      stdout=subprocess.PIPE, text=True, encoding="utf-8")
 def ask(req=None):
@@ -62,7 +63,7 @@ for i, text in enumerate(texts):
     print(f"  ประโยค {i}: เสียง {len(a) / m['sample_rate']:.1f} วิ ใช้ {m['seconds']:.1f} วิ")
 ask({"id": 99, "cmd": "quit"})
 print(f"\nOK: ช้ากว่าเวลาจริง {tot_t / tot_a:.1f} เท่า → ตอน 25 นาทีใช้ราว {25 * tot_t / tot_a:.0f} นาที")
-print("ฟังไฟล์ใน _validation/voxcpm2_pt_app/ ถ้าเสียงดี ดับเบิลคลิก restart.command แล้วเลือก VoxCPM2")
+print("ฟังไฟล์ใน data/setup_check/voxcpm2_pt/ ถ้าเสียงดี ดับเบิลคลิก restart.command แล้วเลือก VoxCPM2")
 PYEOF
-open _validation/voxcpm2_pt_app 2>/dev/null || true
+open data/setup_check/voxcpm2_pt 2>/dev/null || true
 echo; echo "✅ ติดตั้งเสร็จ"

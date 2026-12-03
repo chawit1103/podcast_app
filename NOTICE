@@ -1,0 +1,24 @@
+Podcast Studio (podcast_app) — Thai long-form podcast voice studio
+Copyright 2026 Chawit Unyakovit
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It uses, but does not include or redistribute, the following software and
+models. Each is downloaded by the user during installation and is subject to
+its own licence; check the current terms on each project page:
+
+- OmniVoice Core (k2-fsa/OmniVoice), Apache-2.0. The OmniVoice model weights
+  are published under their own, non-commercial terms.
+- VoxCPM / VoxCPM2 (OpenBMB), Apache-2.0.
+- mlx-audio (Blaizzy/mlx-audio), MIT.
+- PyThaiNLP and PyThaiTTS (PyThaiNLP project), Apache-2.0.
+- OpenThai 2.0 NLP Core Lite (OpenThai / iApp), model CC BY-SA 4.0,
+  installed with the iapp-ai package.
+  https://huggingface.co/iapp/OpenThai2.0-NLP-Core-Lite
+- OpenAI Whisper large-v3-turbo, MIT (optional checking).
+- FastAPI, Uvicorn, NumPy, SciPy, SoundFile, pyloudnorm, lameenc, audiotsm,
+  python-crfsuite and their dependencies, under their respective licences.
+
+Tag names follow the style of ElevenLabs Eleven v4 audio tags for familiarity;
+this project is not affiliated with ElevenLabs, k2-fsa, OpenBMB, PyThaiNLP,
+OpenThai or iApp.
